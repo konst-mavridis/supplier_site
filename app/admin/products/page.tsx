@@ -1,0 +1,199 @@
+import Link from "next/link";
+import { requireAdmin } from "../../utils/supabase/admin";
+import { updateProductStatusQuick } from "./actions";
+
+export default async function ProductsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    created?: string;
+    updated?: string;
+    status?: string;
+    error?: string;
+  }>;
+}) {
+  const { supabase } = await requireAdmin();
+  const params = await searchParams;
+  const statusFilter =
+    params.status === "draft" ||
+    params.status === "published" ||
+    params.status === "archived"
+      ? params.status
+      : "all";
+
+  let query = supabase
+    .from("products")
+    .select("id, title, slug, brand, category, status, created_at")
+    .order("created_at", { ascending: false });
+
+  if (statusFilter !== "all") {
+    query = query.eq("status", statusFilter);
+  }
+
+  const { data: products, error } = await query;
+
+  if (error) {
+    return <p className="text-red-400">Could not load products: {error.message}</p>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold">Products</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Manage canonical products, public status, approved images, and
+            linked supplier offers.
+          </p>
+        </div>
+
+        <Link
+          href="/admin/products/new"
+          className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+        >
+          + Add product
+        </Link>
+      </div>
+
+      {/* Status Filter Tabs */}
+      <div className="flex flex-wrap gap-2 text-xs">
+        {(["all", "published", "draft", "archived"] as const).map((tab) => (
+          <Link
+            key={tab}
+            href={tab === "all" ? "/admin/products" : `/admin/products?status=${tab}`}
+            className={`rounded-lg px-3.5 py-2 font-medium capitalize ${
+              statusFilter === tab
+                ? "bg-emerald-500 text-slate-950"
+                : "border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            {tab}
+          </Link>
+        ))}
+      </div>
+
+      {params.created === "1" && (
+        <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
+          Product created successfully.
+        </p>
+      )}
+
+      {params.updated === "1" && (
+        <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
+          Product status updated.
+        </p>
+      )}
+
+      {params.error && (
+        <p className="rounded-lg border border-red-800 bg-red-950 p-4 text-sm text-red-300">
+          Action failed: {params.error}
+        </p>
+      )}
+
+      <div className="overflow-x-auto rounded-xl border border-slate-800">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
+            <tr>
+              <th className="p-4">Title</th>
+              <th className="p-4">Brand</th>
+              <th className="p-4">Category</th>
+              <th className="p-4">Status</th>
+              <th className="p-4">Created</th>
+              <th className="p-4">Actions</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {products?.map((product) => (
+              <tr key={product.id} className="border-t border-slate-800">
+                <td className="p-4 font-medium">
+                  <Link
+                    href={`/admin/products/${product.id}/edit`}
+                    className="text-white hover:text-emerald-400"
+                  >
+                    {product.title}
+                  </Link>
+                  <p className="font-mono text-xs text-slate-500">
+                    /{product.slug}
+                  </p>
+                </td>
+                <td className="p-4 text-slate-300">{product.brand || "—"}</td>
+                <td className="p-4 text-slate-300">
+                  {product.category || "—"}
+                </td>
+                <td className="p-4">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      product.status === "published"
+                        ? "bg-emerald-950 text-emerald-300"
+                        : product.status === "draft"
+                          ? "bg-amber-950 text-amber-300"
+                          : "bg-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {product.status}
+                  </span>
+                </td>
+                <td className="p-4 text-xs text-slate-400">
+                  {new Date(product.created_at).toLocaleDateString()}
+                </td>
+                <td className="p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/admin/products/${product.id}/edit`}
+                      className="rounded-md bg-slate-700 px-3 py-1.5 text-xs text-white hover:bg-slate-600"
+                    >
+                      Manage
+                    </Link>
+
+                    <form action={updateProductStatusQuick} className="flex gap-1.5">
+                      <input type="hidden" name="id" value={product.id} />
+                      {product.status !== "published" && (
+                        <button
+                          type="submit"
+                          name="status"
+                          value="published"
+                          className="rounded-md bg-emerald-900 px-2.5 py-1.5 text-xs text-emerald-200 hover:bg-emerald-800"
+                        >
+                          Publish
+                        </button>
+                      )}
+                      {product.status !== "archived" && (
+                        <button
+                          type="submit"
+                          name="status"
+                          value="archived"
+                          className="rounded-md bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                        >
+                          Archive
+                        </button>
+                      )}
+                    </form>
+
+                    {product.status === "published" && (
+                      <Link
+                        href={`/products/${encodeURIComponent(product.slug)}`}
+                        target="_blank"
+                        className="text-xs text-emerald-400 hover:underline"
+                      >
+                        Public ↗
+                      </Link>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+
+            {(!products || products.length === 0) && (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-slate-400">
+                  No products found in this view.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
