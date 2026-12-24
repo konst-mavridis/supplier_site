@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { requireAdmin } from "../../utils/supabase/admin";
-import { updateProductStatusQuick } from "./actions";
+import {
+  cleanExistingCatalogWithAiAction,
+  updateProductStatusQuick,
+} from "./actions";
 
 export default async function ProductsPage({
   searchParams,
@@ -8,6 +11,9 @@ export default async function ProductsPage({
   searchParams: Promise<{
     created?: string;
     updated?: string;
+    ai_cleaned?: string;
+    removed?: string;
+    provider?: string;
     status?: string;
     error?: string;
   }>;
@@ -48,6 +54,14 @@ export default async function ProductsPage({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          <form action={cleanExistingCatalogWithAiAction}>
+            <button
+              type="submit"
+              className="rounded-lg border border-emerald-700 bg-emerald-950/70 px-4 py-2.5 text-sm font-medium text-emerald-300 hover:bg-emerald-900/70"
+            >
+              AI Clean Catalog
+            </button>
+          </form>
           <Link
             href="/admin/import"
             className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800"
@@ -86,7 +100,16 @@ export default async function ProductsPage({
         </p>
       )}
 
-      {params.updated === "1" && (
+      {params.ai_cleaned === "1" && (
+        <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
+          AI Catalog Cleanup complete ({params.provider || "rules-only"}):
+          archived <strong>{params.removed || "0"}</strong> Discord/non-product
+          album(s) and cleaned <strong>{params.updated || "0"}</strong> product
+          listing(s).
+        </p>
+      )}
+
+      {params.updated === "1" && !params.ai_cleaned && (
         <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
           Product status updated.
         </p>

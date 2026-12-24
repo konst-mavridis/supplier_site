@@ -7,6 +7,7 @@ import unittest
 # Ensure python_worker/ is importable as root package
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from src.ai_cleaner import detect_non_product_rules
 from src.config import load_config
 from src.sanitizer import (
     extract_price_cny,
@@ -79,6 +80,12 @@ class TestPythonWorkerSanitizerAndConfig(unittest.TestCase):
         cfg = load_config()
         self.assertIn(cfg.imported_product_status, ("published", "draft"))
         self.assertGreaterEqual(cfg.webp_max_width, 200)
+
+    def test_discord_and_contact_albums_are_detected_as_non_products(self) -> None:
+        self.assertTrue(detect_non_product_rules("Join our Discord Server!", "discord.gg/abc123")[0])
+        self.assertTrue(detect_non_product_rules("Contact Us - WhatsApp & WeChat", "+86 123456789")[0])
+        self.assertTrue(detect_non_product_rules("How to Order / Payment Guide", "")[0])
+        self.assertFalse(detect_non_product_rules("Heavyweight Cotton Zip Hoodie", "480gsm French terry")[0])
 
 
 if __name__ == "__main__":

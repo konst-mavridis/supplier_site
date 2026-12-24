@@ -4,6 +4,11 @@ import { createHash } from "node:crypto";
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import {
+  cleanProductsWithFreeAi,
+  getConfiguredAiProvider,
+  type AiCleanCandidate,
+} from "@/app/lib/ai-cleaner";
+import {
   deleteFromCloudflareR2,
   getR2Config,
   uploadBytesToCloudflareR2,
@@ -510,4 +515,76 @@ export async function unlinkSupplierProductAction(formData: FormData) {
   invalidateCatalogCache(prod?.slug);
   revalidatePath(`/admin/products/${productId}/edit`);
   redirect(`/admin/products/${productId}/edit?offer_saved=1`);
+}
+
+export async function cleanExistingCatalogWithAiAction() {
+  const { supabase } = await requireAdmin();
+
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id, title, description, brand, category, status")
+    .in("status", ["published", "draft"])
+    .order("created_at", { ascending: false })
+    .limit(150);
+
+  if (error || !products || products.length === 0) {
+    redirect("/admin/products?ai_cleaned=1&removed=0&updated=0");
+  }
+
+  const inputs: AiCleanCandidate[] = products.map((p) => ({
+    id: p.id,
+    rawTitle: p.title,
+    rawDescription: p.description ?? "",
+    brand: p.brand,
+    category: p.category,
+  }));
+
+  const provider = getConfiguredAiProvider();
+  const verdicts = await cleanProductsWithFreeAi(inputs, []);
+
+  let removedCount = 0;
+  let updatedCount = 0;
+
+  for (const product of products) {
+    const verdict = verdicts.get(product.id);
+    if (!verdict) continue;
+
+    if (!verdict.isRealProduct) {
+      await supabase
+        .from("products")
+        .update({ status: "archived" })
+        .eq("id", product.id);
+      removedCount++;
+      continue;
+    }
+
+    const nextTitle = verdict.cleanTitle || product.title;
+    const nextDescription = verdict.cleanDescription;
+    const nextBrand = verdict.brand ?? product.brand;
+    const nextCategory = verdict.category ?? product.category;
+
+    const changed =
+      nextTitle !== product.title ||
+      nextDescription !== (product.description ?? null) ||
+      nextBrand !== product.brand ||
+      nextCategory !== product.category;
+
+    if (changed) {
+      await supabase
+        .from("products")
+        .update({
+          title: nextTitle,
+          description: nextDescription,
+          brand: nextBrand,
+          category: nextCategory,
+        })
+        .eq("id", product.id);
+      updatedCount++;
+    }
+  }
+
+  invalidateCatalogCache();
+  redirect(
+    `/admin/products?ai_cleaned=1&removed=${removedCount}&updated=${updatedCount}&provider=${encodeURIComponent(provider)}`
+  );
 }

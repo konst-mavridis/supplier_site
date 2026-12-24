@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+from .ai_cleaner import clean_single_product_with_free_ai
 from .config import WorkerConfig, load_config
 from .logger import StructuredLogger
 from .sanitizer import (
@@ -214,16 +215,32 @@ def run_supplier_sync_job(
                     total_skipped += 1
                     continue
 
-                #Strictly scrub all supplier/Yupoo/Weidian/Taobao traces for customer-visible fields
-                public_title = sanitize_public_title(
+                # Free AI (Gemini/Groq) + deterministic filter to drop Discord/contact albums & clean text
+                ai_verdict = clean_single_product_with_free_ai(
+                    external_id=scraped.external_id,
+                    raw_title=scraped.raw_title,
+                    raw_description=scraped.raw_description,
+                    forbidden_terms=forbidden_terms,
+                    default_brand=default_brand,
+                    default_category=default_category,
+                )
+                if not ai_verdict.is_real_product:
+                    log.info(
+                        "pipeline.skipped_non_product",
+                        albumUrl=album_url,
+                        reason=ai_verdict.rejection_reason,
+                    )
+                    total_skipped += 1
+                    continue
+
+                public_title = ai_verdict.clean_title or sanitize_public_title(
                     scraped.raw_title,
                     fallback_id=scraped.external_id,
                     forbidden_terms=forbidden_terms,
                 )
-                public_description = sanitize_public_description(
-                    scraped.raw_description,
-                    forbidden_terms=forbidden_terms,
-                )
+                public_description = ai_verdict.clean_description
+                resolved_brand = ai_verdict.brand or default_brand
+                resolved_category = ai_verdict.category or default_category
 
                 if not canonical_id:
                     clean_slug = slugify_clean(public_title, f"{supplier_id}:{album_url}")
@@ -231,8 +248,8 @@ def run_supplier_sync_job(
                         {
                             "title": public_title,
                             "slug": clean_slug,
-                            "brand": default_brand,
-                            "category": default_category,
+                            "brand": resolved_brand,
+                            "category": resolved_category,
                             "description": public_description,
                             "attributes": {},
                             "status": cfg.imported_product_status,
@@ -241,11 +258,15 @@ def run_supplier_sync_job(
                     )
                     canonical_id = str(created_prod["id"])
                 else:
-                    update_fields: dict[str, Any] = {}
-                    if public_description is not None:
-                        update_fields["description"] = public_description
-                    if update_fields:
-                        db.update_canonical_product(canonical_id, update_fields)
+                    update_fields: dict[str, Any] = {
+                        "title": public_title,
+                        "description": public_description,
+                    }
+                    if resolved_brand:
+                        update_fields["brand"] = resolved_brand
+                    if resolved_category:
+                        update_fields["category"] = resolved_category
+                    db.update_canonical_product(canonical_id, update_fields)
 
                 # Upsert confidential supplier_products (admin-only RLS)
                 sp_row = db.upsert_supplier_product(

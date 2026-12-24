@@ -12,9 +12,11 @@ const initialState: JsonImportActionState = { status: "idle" };
 export default function JsonImportForm({
   suppliers,
   r2Configured,
+  aiProvider,
 }: {
   suppliers: { id: string; name: string; platform: string }[];
   r2Configured: boolean;
+  aiProvider: "gemini" | "groq" | "rules-only";
 }) {
   const [state, formAction, isPending] = useActionState(
     importYupooJsonAction,
@@ -27,7 +29,7 @@ export default function JsonImportForm({
         <div className="space-y-3 rounded-xl border border-emerald-800 bg-emerald-950/70 p-5 text-sm">
           <p className="font-semibold text-emerald-300">{state.message}</p>
 
-          <div className="grid gap-3 pt-1 sm:grid-cols-5">
+          <div className="grid gap-3 pt-1 sm:grid-cols-6">
             <div className="rounded-lg bg-slate-950/80 p-3">
               <p className="text-xs text-slate-400">In JSON</p>
               <p className="mt-1 text-xl font-bold text-white">
@@ -44,6 +46,12 @@ export default function JsonImportForm({
               <p className="text-xs text-slate-400">Updated</p>
               <p className="mt-1 text-xl font-bold text-sky-400">
                 {state.summary.updatedExisting}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-950/80 p-3">
+              <p className="text-xs text-slate-400">Removed (Discord/Ads)</p>
+              <p className="mt-1 text-xl font-bold text-amber-400">
+                {state.summary.removedNonProducts}
               </p>
             </div>
             <div className="rounded-lg bg-slate-950/80 p-3">
@@ -118,10 +126,19 @@ export default function JsonImportForm({
               to Admins.
             </p>
           </div>
-          <span className="rounded-full bg-slate-800 px-3 py-1 font-mono text-xs text-slate-300">
-            Manual uploads:{" "}
-            {r2Configured ? "Cloudflare R2 Active" : "Supabase Storage Fallback"}
-          </span>
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-full bg-slate-800 px-3 py-1 font-mono text-xs text-slate-300">
+              AI Filter:{" "}
+              {aiProvider === "gemini"
+                ? "Gemini Free API"
+                : aiProvider === "groq"
+                  ? "Groq Free API"
+                  : "Rules Fallback (Add GEMINI_API_KEY)"}
+            </span>
+            <span className="rounded-full bg-slate-800 px-3 py-1 font-mono text-xs text-slate-300">
+              Storage: {r2Configured ? "Cloudflare R2" : "Supabase Fallback"}
+            </span>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -238,6 +255,26 @@ export default function JsonImportForm({
             className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs"
           />
         </div>
+
+        <label className="flex items-start gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs text-slate-300">
+          <input
+            type="checkbox"
+            name="enable_ai_cleanup"
+            defaultChecked
+            value="on"
+            className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 accent-emerald-500"
+          />
+          <span>
+            <strong className="text-white">
+              Enable Free AI Cleanup &amp; Remove Discord/Notice Albums
+            </strong>
+            <span className="mt-0.5 block text-slate-400">
+              Automatically removes supplier Discord/WhatsApp/WeChat/contact
+              albums and rewrites descriptions to remove Weidian/Taobao links
+              and promotional clutter.
+            </span>
+          </span>
+        </label>
 
         <button
           type="submit"

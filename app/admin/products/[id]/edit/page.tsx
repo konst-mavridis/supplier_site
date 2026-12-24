@@ -317,6 +317,7 @@ export default async function EditProductPage({
                           src={publicUrl}
                           alt={img.alt_text || product.title}
                           fill
+                          unoptimized
                           sizes="56px"
                           className="object-cover"
                         />

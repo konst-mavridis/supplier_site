@@ -40,6 +40,7 @@ export default function ProductGallery({
           alt={activeImage.altText || title}
           fill
           priority
+          unoptimized
           sizes="(max-width: 1024px) 100vw, 50vw"
           className="object-contain p-2"
         />
@@ -70,6 +71,7 @@ export default function ProductGallery({
                   src={img.url}
                   alt={img.altText || `${title} view ${idx + 1}`}
                   fill
+                  unoptimized
                   sizes="96px"
                   className="object-cover"
                 />

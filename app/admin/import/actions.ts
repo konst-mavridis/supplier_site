@@ -3,7 +3,13 @@
 import { createHash } from "node:crypto";
 import { revalidatePath, updateTag } from "next/cache";
 import {
+  cleanProductsWithFreeAi,
+  getConfiguredAiProvider,
+  type AiCleanCandidate,
+} from "@/app/lib/ai-cleaner";
+import {
   type RawYupooJsonItem,
+  type SanitizedJsonImportItem,
   normalizeAndSanitizeYupooJsonItem,
 } from "@/app/lib/json-import";
 import type { ProductStatus } from "@/app/lib/types";
@@ -19,6 +25,8 @@ export interface JsonImportActionState {
     updatedExisting: number;
     imagesLinked: number;
     blockedSupplierImages: number;
+    removedNonProducts: number;
+    aiProviderUsed: string;
     itemErrors: number;
     sampleErrors: string[];
   };
@@ -59,6 +67,7 @@ export async function importYupooJsonAction(
     String(formData.get("default_category") ?? "")
       .trim()
       .slice(0, 100) || null;
+  const enableAiCleanup = formData.get("enable_ai_cleanup") !== "off";
 
   const { data: supplier } = await supabase
     .from("suppliers")
@@ -154,10 +163,13 @@ export async function importYupooJsonAction(
   let updatedExisting = 0;
   let imagesLinked = 0;
   let blockedSupplierImages = 0;
+  let removedNonProducts = 0;
   let itemErrors = 0;
   const sampleErrors: string[] = [];
   const startedAtIso = new Date().toISOString();
 
+  // Step 1: Deterministic sanitization of all JSON items
+  const sanitizedItems: { idx: number; item: SanitizedJsonImportItem }[] = [];
   for (let idx = 0; idx < rawArray.length; idx++) {
     const sanitized = normalizeAndSanitizeYupooJsonItem(
       rawArray[idx],
@@ -172,6 +184,41 @@ export async function importYupooJsonAction(
     }
 
     blockedSupplierImages += sanitized.blockedSupplierImageCount;
+    sanitizedItems.push({ idx, item: sanitized });
+  }
+
+  // Step 2: Free AI + rule-based Discord/non-product filtering & description cleanup
+  const aiProviderUsed = enableAiCleanup ? getConfiguredAiProvider() : "disabled";
+  const aiResults = enableAiCleanup
+    ? await cleanProductsWithFreeAi(
+        sanitizedItems.map(
+          ({ idx, item }): AiCleanCandidate => ({
+            id: String(idx),
+            rawTitle: item.confidentialRawTitle,
+            rawDescription: item.confidentialRawDescription ?? "",
+            brand: item.brand,
+            category: item.category,
+          })
+        ),
+        forbiddenTerms
+      )
+    : null;
+
+  for (const { idx, item: sanitized } of sanitizedItems) {
+    const aiVerdict = aiResults?.get(String(idx));
+    if (aiVerdict && !aiVerdict.isRealProduct) {
+      removedNonProducts++;
+      continue;
+    }
+
+    const finalTitle = aiVerdict?.cleanTitle || sanitized.publicTitle;
+    const finalDescription =
+      aiVerdict !== undefined
+        ? aiVerdict.cleanDescription
+        : sanitized.publicDescription;
+    const finalBrand = aiVerdict?.brand ?? sanitized.brand ?? defaultBrand;
+    const finalCategory =
+      aiVerdict?.category ?? sanitized.category ?? defaultCategory;
 
     try {
       const existing = existingByUrl.get(sanitized.confidentialAlbumUrl);
@@ -181,7 +228,7 @@ export async function importYupooJsonAction(
 
       if (!canonicalProductId) {
         const cleanSlug = makeCleanCanonicalSlug(
-          sanitized.publicTitle,
+          finalTitle,
           `${supplier.id}:${sanitized.confidentialAlbumUrl}`
         );
 
@@ -189,11 +236,11 @@ export async function importYupooJsonAction(
           .from("products")
           .upsert(
             {
-              title: sanitized.publicTitle,
+              title: finalTitle,
               slug: cleanSlug,
-              brand: sanitized.brand ?? defaultBrand,
-              category: sanitized.category ?? defaultCategory,
-              description: sanitized.publicDescription,
+              brand: finalBrand,
+              category: finalCategory,
+              description: finalDescription,
               attributes: sanitized.attributes,
               status: targetStatus,
               published_at: targetStatus === "published" ? nowIso : null,
@@ -208,27 +255,25 @@ export async function importYupooJsonAction(
         }
         canonicalProductId = newProd.id;
       } else {
-        // Update description/brand/category/status if needed while keeping existing canonical slug stable
-        const updatePayload: Record<string, unknown> = {};
-        if (sanitized.publicDescription) {
-          updatePayload.description = sanitized.publicDescription;
+        // Update title/description/brand/category/status if needed while keeping existing canonical slug stable
+        const updatePayload: Record<string, unknown> = {
+          title: finalTitle,
+          description: finalDescription,
+        };
+        if (finalBrand) {
+          updatePayload.brand = finalBrand;
         }
-        if (sanitized.brand || defaultBrand) {
-          updatePayload.brand = sanitized.brand ?? defaultBrand;
-        }
-        if (sanitized.category || defaultCategory) {
-          updatePayload.category = sanitized.category ?? defaultCategory;
+        if (finalCategory) {
+          updatePayload.category = finalCategory;
         }
         if (targetStatus === "published") {
           updatePayload.status = "published";
           updatePayload.published_at = nowIso;
         }
-        if (Object.keys(updatePayload).length > 0) {
-          await supabase
-            .from("products")
-            .update(updatePayload)
-            .eq("id", canonicalProductId);
-        }
+        await supabase
+          .from("products")
+          .update(updatePayload)
+          .eq("id", canonicalProductId);
       }
 
       const sourceHash = createHash("sha256")
@@ -352,7 +397,7 @@ export async function importYupooJsonAction(
     total_found: rawArray.length,
     total_imported: importedNew,
     total_updated: updatedExisting,
-    total_skipped: 0,
+    total_skipped: removedNonProducts,
     total_errors: itemErrors,
     started_at: startedAtIso,
     finished_at: finishedIso,
@@ -376,13 +421,15 @@ export async function importYupooJsonAction(
 
   return {
     status: "success",
-    message: `Processed ${rawArray.length} product(s) for ${supplier.name}. All Yupoo, Weidian, Taobao, and supplier identifiers were stripped from public fields.`,
+    message: `Processed ${rawArray.length} item(s) for ${supplier.name}. Removed ${removedNonProducts} non-product/Discord album(s) and scrubbed all Yupoo, Weidian, Taobao, and supplier identifiers.`,
     summary: {
       totalInFile: rawArray.length,
       importedNew,
       updatedExisting,
       imagesLinked,
       blockedSupplierImages,
+      removedNonProducts,
+      aiProviderUsed,
       itemErrors,
       sampleErrors,
     },

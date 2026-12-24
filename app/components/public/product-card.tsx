@@ -27,6 +27,7 @@ export default function ProductCard({
             src={product.primaryImage.url}
             alt={product.primaryImage.altText || product.title}
             fill
+            unoptimized
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
             className="object-cover transition duration-300 group-hover:scale-[1.02]"
           />

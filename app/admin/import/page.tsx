@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getConfiguredAiProvider } from "@/app/lib/ai-cleaner";
 import { getR2Config } from "@/app/lib/r2-storage";
 import { requireAdmin } from "../../utils/supabase/admin";
 import JsonImportForm from "./import-form";
@@ -12,6 +13,7 @@ export default async function AdminJsonImportPage() {
     .order("name", { ascending: true });
 
   const r2Configured = Boolean(getR2Config());
+  const aiProvider = getConfiguredAiProvider();
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -42,7 +44,11 @@ export default async function AdminJsonImportPage() {
           </Link>
         </div>
       ) : (
-        <JsonImportForm suppliers={suppliers} r2Configured={r2Configured} />
+        <JsonImportForm
+          suppliers={suppliers}
+          r2Configured={r2Configured}
+          aiProvider={aiProvider}
+        />
       )}
     </div>
   );
