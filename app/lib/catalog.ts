@@ -13,6 +13,7 @@ import type {
   PublicProductImage,
 } from "./types";
 import { isForbiddenSupplierUrl } from "./json-import";
+import { rewriteR2DevImageUrl } from "./image-url";
 import { escapePostgrestSearchTerm } from "./validation";
 
 function createPublicClient() {
@@ -28,21 +29,22 @@ function createPublicClient() {
 }
 
 export function buildPublicImageUrl(bucket: string, storagePath: string): string {
+  const r2Base = (
+    process.env.R2_PUBLIC_BASE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL?.trim() ||
+    ""
+  ).replace(/\/+$/, "");
+
   // Support Cloudflare R2 direct HTTPS URLs or relative R2 keys while strictly
   // blocking any supplier/marketplace domain from ever leaking to public pages.
   if (storagePath.startsWith("https://") || storagePath.startsWith("http://")) {
     if (isForbiddenSupplierUrl(storagePath)) {
       return "";
     }
-    return storagePath;
+    return rewriteR2DevImageUrl(storagePath, r2Base);
   }
 
   if (bucket === "cloudflare-r2") {
-    const r2Base = (
-      process.env.R2_PUBLIC_BASE_URL ??
-      process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL ??
-      ""
-    ).replace(/\/+$/, "");
     if (!r2Base) return "";
     const cleanKey = storagePath
       .replace(/^\/+/, "")

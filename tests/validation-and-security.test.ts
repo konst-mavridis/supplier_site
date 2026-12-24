@@ -8,6 +8,7 @@ import {
   isForbiddenSupplierUrl,
   normalizeAndSanitizeYupooJsonItem,
 } from "../app/lib/json-import.ts";
+import { rewriteR2DevImageUrl } from "../app/lib/image-url.ts";
 import {
   detectImageMimeFromMagicBytes,
   escapePostgrestSearchTerm,
@@ -22,6 +23,28 @@ import {
 } from "../app/lib/validation.ts";
 
 describe("Security & Validation Helpers", () => {
+  it("uses the configured R2 custom domain for previously stored r2.dev image URLs", () => {
+    const sourceUrl =
+      "https://pub-example.r2.dev/products/item/image.webp?width=800";
+
+    assert.equal(
+      rewriteR2DevImageUrl(sourceUrl, "https://images.example.com/"),
+      "https://images.example.com/products/item/image.webp?width=800"
+    );
+    assert.equal(rewriteR2DevImageUrl(sourceUrl, ""), sourceUrl);
+    assert.equal(
+      rewriteR2DevImageUrl(
+        "https://cdn.example.com/products/item/image.webp",
+        "https://images.example.com"
+      ),
+      "https://cdn.example.com/products/item/image.webp"
+    );
+    assert.equal(
+      rewriteR2DevImageUrl(sourceUrl, "http://images.example.com"),
+      sourceUrl
+    );
+  });
+
   it("prevents open redirects via protocol-relative, backslash, and external URLs", () => {
     assert.equal(sanitizeRedirectPath("/admin/products"), "/admin/products");
     assert.equal(sanitizeRedirectPath("//evil.example/phish"), "/");
@@ -171,8 +194,9 @@ describe("Security & Validation Helpers", () => {
   });
 
   it("formats anonymized price ranges and availability labels accurately", () => {
-    assert.equal(formatPriceRange(180, 240, "CNY"), "CN¥180 – CN¥240");
-    assert.equal(formatPriceRange(180, 180, "USD"), "$180");
+    assert.equal(formatPriceRange(180, 240, "CNY"), "CN¥216 – CN¥288");
+    assert.equal(formatPriceRange(180, 180, "USD"), "$216");
+    assert.equal(formatPriceRange(100.25, 100.25, "USD"), "$120.30");
     assert.equal(formatPriceRange(null, null, "CNY"), "Price upon inquiry");
     assert.equal(formatAvailabilityLabel("available").label, "In Stock");
   });

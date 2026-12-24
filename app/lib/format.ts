@@ -1,5 +1,7 @@
 import type { OfferAvailability } from "./types";
 
+const CUSTOMER_PRICE_MULTIPLIER = 1.2;
+
 export function formatCurrencyPrice(
   price: number | null,
   currency: string
@@ -27,12 +29,19 @@ export function formatPriceRange(
     return "Price upon inquiry";
   }
   if (minPrice !== null && maxPrice !== null && minPrice !== maxPrice) {
-    return `${formatCurrencyPrice(minPrice, currency)} – ${formatCurrencyPrice(
-      maxPrice,
+    return `${formatCurrencyPrice(
+      minPrice * CUSTOMER_PRICE_MULTIPLIER,
+      currency
+    )} – ${formatCurrencyPrice(
+      maxPrice * CUSTOMER_PRICE_MULTIPLIER,
       currency
     )}`;
   }
-  return formatCurrencyPrice(minPrice ?? maxPrice, currency);
+  const price = minPrice ?? maxPrice;
+  return formatCurrencyPrice(
+    price === null ? null : price * CUSTOMER_PRICE_MULTIPLIER,
+    currency
+  );
 }
 
 export function formatAvailabilityLabel(availability: OfferAvailability): {

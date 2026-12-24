@@ -97,6 +97,7 @@ npm test
   - `REQUEST_RATE_LIMIT_SALT` *(random 32+ char secret, server-only)*
   - `WORKER_SITE_URL` (`https://supplierhub-python-worker.onrender.com`)
   - `WORKER_TRIGGER_SECRET` *(shared 32+ char secret matching the Render Python worker)*
+- For production R2 images, configure a publicly accessible Cloudflare R2 custom domain and set `R2_PUBLIC_BASE_URL` to that HTTPS base URL in both the worker and the Next.js app. The app rewrites previously stored `*.r2.dev` image URLs to this custom domain, so existing product records do not need to be updated.
 
 ### 3A. Deploy the Production Python + Cloudflare R2 Worker to Render (`render.yaml`)
 
