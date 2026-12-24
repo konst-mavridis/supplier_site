@@ -31,7 +31,10 @@ describe("Security & Validation Helpers", () => {
       rewriteR2DevImageUrl(sourceUrl, "https://images.example.com/"),
       "https://images.example.com/products/item/image.webp?width=800"
     );
-    assert.equal(rewriteR2DevImageUrl(sourceUrl, ""), sourceUrl);
+    assert.equal(
+      rewriteR2DevImageUrl(sourceUrl, ""),
+      "/api/images/products/item/image.webp"
+    );
     assert.equal(
       rewriteR2DevImageUrl(
         "https://cdn.example.com/products/item/image.webp",
@@ -41,7 +44,7 @@ describe("Security & Validation Helpers", () => {
     );
     assert.equal(
       rewriteR2DevImageUrl(sourceUrl, "http://images.example.com"),
-      sourceUrl
+      "/api/images/products/item/image.webp"
     );
   });
 

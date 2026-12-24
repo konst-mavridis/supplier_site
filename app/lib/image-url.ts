@@ -3,22 +3,36 @@ export function rewriteR2DevImageUrl(
   publicBaseUrl: string
 ): string {
   const baseUrl = publicBaseUrl.trim().replace(/\/+$/, "");
-  if (!baseUrl) return imageUrl;
 
   try {
     const source = new URL(imageUrl);
-    const target = new URL(baseUrl);
     if (
       source.protocol !== "https:" ||
-      !source.hostname.endsWith(".r2.dev") ||
-      target.protocol !== "https:" ||
-      target.username ||
-      target.password
+      !source.hostname.endsWith(".r2.dev")
     ) {
       return imageUrl;
     }
 
-    return `${baseUrl}${source.pathname}${source.search}${source.hash}`;
+    // If a custom non-r2.dev domain is configured, rewrite directly to it
+    if (baseUrl) {
+      const target = new URL(baseUrl);
+      if (
+        target.protocol === "https:" &&
+        !target.hostname.endsWith(".r2.dev") &&
+        !target.username &&
+        !target.password
+      ) {
+        return `${baseUrl}${source.pathname}${source.search}${source.hash}`;
+      }
+    }
+
+    // Otherwise proxy *.r2.dev product images through our own same-origin route
+    // so ISP/DNS/ad-blocker blocks on *.r2.dev never break images for visitors.
+    if (source.pathname.startsWith("/products/")) {
+      return `/api/images${source.pathname}`;
+    }
+
+    return imageUrl;
   } catch {
     return imageUrl;
   }
