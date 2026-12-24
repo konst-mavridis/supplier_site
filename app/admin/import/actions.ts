@@ -219,6 +219,10 @@ export async function importYupooJsonAction(
     const finalBrand = aiVerdict?.brand ?? sanitized.brand ?? defaultBrand;
     const finalCategory =
       aiVerdict?.category ?? sanitized.category ?? defaultCategory;
+    const finalAttributes = {
+      ...sanitized.attributes,
+      ...(aiVerdict?.attributes ?? {}),
+    };
 
     try {
       const existing = existingByUrl.get(sanitized.confidentialAlbumUrl);
@@ -241,7 +245,7 @@ export async function importYupooJsonAction(
               brand: finalBrand,
               category: finalCategory,
               description: finalDescription,
-              attributes: sanitized.attributes,
+              attributes: finalAttributes,
               status: targetStatus,
               published_at: targetStatus === "published" ? nowIso : null,
             },
@@ -260,6 +264,9 @@ export async function importYupooJsonAction(
           title: finalTitle,
           description: finalDescription,
         };
+        if (Object.keys(finalAttributes).length > 0) {
+          updatePayload.attributes = finalAttributes;
+        }
         if (finalBrand) {
           updatePayload.brand = finalBrand;
         }

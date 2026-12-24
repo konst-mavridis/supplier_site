@@ -522,7 +522,7 @@ export async function cleanExistingCatalogWithAiAction() {
 
   const { data: products, error } = await supabase
     .from("products")
-    .select("id, title, description, brand, category, status")
+    .select("id, title, description, brand, category, attributes, status")
     .in("status", ["published", "draft"])
     .order("created_at", { ascending: false })
     .limit(150);
@@ -562,12 +562,20 @@ export async function cleanExistingCatalogWithAiAction() {
     const nextDescription = verdict.cleanDescription;
     const nextBrand = verdict.brand ?? product.brand;
     const nextCategory = verdict.category ?? product.category;
+    const mergedAttributes = {
+      ...((product.attributes as Record<string, unknown> | null) ?? {}),
+      ...(verdict.attributes ?? {}),
+    };
+    const attrsChanged =
+      JSON.stringify(mergedAttributes) !==
+      JSON.stringify(product.attributes ?? {});
 
     const changed =
       nextTitle !== product.title ||
       nextDescription !== (product.description ?? null) ||
       nextBrand !== product.brand ||
-      nextCategory !== product.category;
+      nextCategory !== product.category ||
+      attrsChanged;
 
     if (changed) {
       await supabase
@@ -577,6 +585,7 @@ export async function cleanExistingCatalogWithAiAction() {
           description: nextDescription,
           brand: nextBrand,
           category: nextCategory,
+          attributes: mergedAttributes,
         })
         .eq("id", product.id);
       updatedCount++;

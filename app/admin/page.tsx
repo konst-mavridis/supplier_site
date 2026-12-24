@@ -16,6 +16,8 @@ export default async function AdminDashboard() {
     pendingReviewsRes,
     recentRequestsRes,
     recentSyncsRes,
+    allRequestProductsRes,
+    zeroSearchRes,
   ] = await Promise.all([
     supabase.from("products").select("*", { count: "exact", head: true }),
     supabase
@@ -61,7 +63,57 @@ export default async function AdminDashboard() {
       )
       .order("created_at", { ascending: false })
       .limit(5),
+    supabase
+      .from("product_requests")
+      .select("product_id, products(id, title, slug)")
+      .order("created_at", { ascending: false })
+      .limit(500),
+    supabase
+      .from("search_queries")
+      .select("normalized_query, query_text")
+      .eq("result_count", 0)
+      .order("created_at", { ascending: false })
+      .limit(500),
   ]);
+
+  // Aggregate Most Requested Products
+  const reqCountMap = new Map<
+    string,
+    { id: string; title: string; slug: string; count: number }
+  >();
+  for (const row of allRequestProductsRes.data ?? []) {
+    const p = Array.isArray(row.products) ? row.products[0] : row.products;
+    if (!p?.id) continue;
+    const prev = reqCountMap.get(p.id);
+    if (prev) {
+      prev.count++;
+    } else {
+      reqCountMap.set(p.id, {
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        count: 1,
+      });
+    }
+  }
+  const topRequestedProducts = Array.from(reqCountMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6);
+
+  // Aggregate Top Zero-Result Search Terms
+  const zeroSearchMap = new Map<string, { label: string; count: number }>();
+  for (const row of zeroSearchRes.data ?? []) {
+    const key = row.normalized_query;
+    const prev = zeroSearchMap.get(key);
+    if (prev) {
+      prev.count++;
+    } else {
+      zeroSearchMap.set(key, { label: row.query_text, count: 1 });
+    }
+  }
+  const topZeroSearches = Array.from(zeroSearchMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
 
   const stats = [
     {
@@ -289,6 +341,75 @@ export default async function AdminDashboard() {
             {(!recentSyncsRes.data || recentSyncsRes.data.length === 0) && (
               <p className="py-6 text-center text-sm text-slate-500">
                 No synchronization jobs recorded yet.
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Request & Search Demand Analytics */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">Most Requested Products</h2>
+            <Link
+              href="/admin/requests"
+              className="text-xs font-medium text-emerald-400 hover:underline"
+            >
+              All requests →
+            </Link>
+          </div>
+          <div className="mt-4 divide-y divide-slate-800 text-sm">
+            {topRequestedProducts.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-3 py-2.5"
+              >
+                <Link
+                  href={`/admin/products/${item.id}/edit`}
+                  className="truncate font-medium text-white hover:text-emerald-400"
+                >
+                  {item.title}
+                </Link>
+                <span className="shrink-0 rounded-full bg-emerald-950 px-2.5 py-0.5 font-mono text-xs text-emerald-300">
+                  {item.count} req
+                </span>
+              </div>
+            ))}
+            {topRequestedProducts.length === 0 && (
+              <p className="py-6 text-center text-sm text-slate-500">
+                Product demand rankings appear once visitors submit link requests.
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">
+              Top Searches With 0 Results
+            </h2>
+            <span className="font-mono text-[11px] text-slate-400">
+              Sourcing Opportunities
+            </span>
+          </div>
+          <div className="mt-4 divide-y divide-slate-800 text-sm">
+            {topZeroSearches.map((term) => (
+              <div
+                key={term.label}
+                className="flex items-center justify-between gap-3 py-2.5"
+              >
+                <span className="truncate font-medium text-amber-200">
+                  &ldquo;{term.label}&rdquo;
+                </span>
+                <span className="shrink-0 rounded-full bg-amber-950 px-2.5 py-0.5 font-mono text-xs text-amber-300">
+                  {term.count}x
+                </span>
+              </div>
+            ))}
+            {topZeroSearches.length === 0 && (
+              <p className="py-6 text-center text-sm text-slate-500">
+                No zero-result catalog searches recorded yet.
               </p>
             )}
           </div>

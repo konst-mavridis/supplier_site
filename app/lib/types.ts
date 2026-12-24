@@ -73,6 +73,9 @@ export interface CatalogSearchParams {
   q?: string;
   category?: string;
   brand?: string;
+  color?: string;
+  fit?: string;
+  material?: string;
   availability?: "available" | "all";
   sort?: CatalogSortOption;
   page?: number;

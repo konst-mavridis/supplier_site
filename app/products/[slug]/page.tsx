@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -8,6 +9,64 @@ import SiteFooter from "@/app/components/public/site-footer";
 import SiteHeader from "@/app/components/public/site-header";
 import { getPublicProductBySlug } from "@/app/lib/catalog";
 import { formatAvailabilityLabel, formatPriceRange } from "@/app/lib/format";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const data = await getPublicProductBySlug(decodeURIComponent(slug));
+  if (!data) {
+    return { title: "Product Not Found" };
+  }
+
+  const { product } = data;
+  const priceText = product.offerSummary
+    ? formatPriceRange(
+        product.offerSummary.minPrice,
+        product.offerSummary.maxPrice,
+        product.offerSummary.currency
+      )
+    : null;
+
+  const title = product.brand
+    ? `${product.brand} — ${product.title}`
+    : product.title;
+  const descParts = [
+    priceText ? `Verified offer: ${priceText}.` : null,
+    product.description?.slice(0, 140) ||
+      "Discover verified product details and request sourcing links securely.",
+  ].filter(Boolean);
+  const description = descParts.join(" ");
+  const coverImage = product.primaryImage?.url;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      type: "website",
+      ...(coverImage
+        ? {
+            images: [
+              {
+                url: coverImage,
+                alt: product.title,
+              },
+            ],
+          }
+        : {}),
+    },
+    twitter: {
+      card: coverImage ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(coverImage ? { images: [coverImage] } : {}),
+    },
+  };
+}
 
 function ProductDetailSkeleton() {
   return (

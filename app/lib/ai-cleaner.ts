@@ -19,6 +19,56 @@ export interface AiCleanedProductResult {
   cleanDescription: string | null;
   brand: string | null;
   category: string | null;
+  attributes: Record<string, string>;
+}
+
+const COLOR_REGEX =
+  /\b(washed black|vintage black|jet black|black|off[\s-]?white|cream|ivory|white|navy|royal blue|sky blue|blue|olive|forest green|sage|green|charcoal|heather grey|grey|gray|beige|sand|khaki|tan|brown|espresso|burgundy|maroon|wine|red|pink|purple|lavender|orange|yellow|silver|gold|camo|camouflage)\b/i;
+
+const FIT_REGEX =
+  /\b(oversized|boxy|relaxed|loose|baggy|cropped|slim|tailored|regular|wide[\s-]?leg|straight[\s-]?leg|athletic)\b/i;
+
+const MATERIAL_REGEX =
+  /\b(\d{3}\s*gsm\s*(?:cotton|fleece|terry)?|heavyweight cotton|combed cotton|french terry|fleece|denim|selvedge|wool|cashmere|leather|suede|nylon|gore[\s-]?tex|ripstop|polyester|linen|silk|velvet|corduroy|canvas|mesh|down|knit)\b/i;
+
+const SEASON_REGEX =
+  /\b(winter|summer|spring|autumn|fall|fw\d{2}|ss\d{2}|all[\s-]?season)\b/i;
+
+export function extractAttributesByRules(
+  text: string,
+  existing?: Record<string, unknown> | null
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (existing && typeof existing === "object") {
+    for (const [k, v] of Object.entries(existing)) {
+      if (typeof v === "string" && v.trim()) {
+        out[k.toLowerCase()] = v.trim().slice(0, 80);
+      }
+    }
+  }
+  const titleCase = (s: string) =>
+    s
+      .trim()
+      .replace(/\s+/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
+  if (!out.color) {
+    const m = text.match(COLOR_REGEX);
+    if (m?.[1]) out.color = titleCase(m[1]);
+  }
+  if (!out.fit) {
+    const m = text.match(FIT_REGEX);
+    if (m?.[1]) out.fit = titleCase(m[1]);
+  }
+  if (!out.material) {
+    const m = text.match(MATERIAL_REGEX);
+    if (m?.[1]) out.material = titleCase(m[1]);
+  }
+  if (!out.season) {
+    const m = text.match(SEASON_REGEX);
+    if (m?.[1]) out.season = titleCase(m[1]);
+  }
+  return out;
 }
 
 // Fast deterministic filter for obvious non-product seller albums (Discord, Contact, Notices)
@@ -195,6 +245,7 @@ export async function cleanProductsWithFreeAi(
         cleanDescription: null,
         brand: null,
         category: null,
+        attributes: {},
       });
     } else {
       toSendToAi.push(item);
@@ -235,6 +286,19 @@ export async function cleanProductsWithFreeAi(
     for (const item of chunk) {
       const ai = aiById.get(item.id);
       if (ai) {
+        const cleanTitle = sanitizePublicTitle(
+          ai.cleanTitle || item.rawTitle,
+          item.id,
+          forbiddenTerms
+        );
+        const cleanDescription = sanitizePublicDescription(
+          ai.cleanDescription ?? "",
+          forbiddenTerms
+        );
+        const mergedAttrs = extractAttributesByRules(
+          `${cleanTitle} ${cleanDescription ?? ""}`,
+          ai.attributes
+        );
         // Always pass AI output through our deterministic scrubber as defense-in-depth
         results.set(item.id, {
           id: item.id,
@@ -243,15 +307,8 @@ export async function cleanProductsWithFreeAi(
             ai.isRealProduct === false
               ? ai.rejectionReason || "Filtered by AI as non-product"
               : null,
-          cleanTitle: sanitizePublicTitle(
-            ai.cleanTitle || item.rawTitle,
-            item.id,
-            forbiddenTerms
-          ),
-          cleanDescription: sanitizePublicDescription(
-            ai.cleanDescription ?? "",
-            forbiddenTerms
-          ),
+          cleanTitle,
+          cleanDescription,
           brand:
             typeof ai.brand === "string" && ai.brand.trim()
               ? ai.brand.trim().slice(0, 100)
@@ -260,20 +317,30 @@ export async function cleanProductsWithFreeAi(
             typeof ai.category === "string" && ai.category.trim()
               ? ai.category.trim().slice(0, 100)
               : item.category ?? null,
+          attributes: mergedAttrs,
         });
       } else {
         // Deterministic fallback if no API key configured or rate-limited
+        const cleanTitle = sanitizePublicTitle(
+          item.rawTitle,
+          item.id,
+          forbiddenTerms
+        );
+        const cleanDescription = sanitizePublicDescription(
+          item.rawDescription,
+          forbiddenTerms
+        );
         results.set(item.id, {
           id: item.id,
           isRealProduct: true,
           rejectionReason: null,
-          cleanTitle: sanitizePublicTitle(item.rawTitle, item.id, forbiddenTerms),
-          cleanDescription: sanitizePublicDescription(
-            item.rawDescription,
-            forbiddenTerms
-          ),
+          cleanTitle,
+          cleanDescription,
           brand: item.brand ?? null,
           category: item.category ?? null,
+          attributes: extractAttributesByRules(
+            `${cleanTitle} ${cleanDescription ?? ""}`
+          ),
         });
       }
     }

@@ -22,6 +22,9 @@ export default async function SuppliersPage({
     created?: string;
     updated?: string;
     edited?: string;
+    bulk_created?: string;
+    bulk_skipped?: string;
+    bulk_queued?: string;
     error?: string;
   }>;
 }) {
@@ -52,13 +55,30 @@ export default async function SuppliersPage({
           </p>
         </div>
 
-        <Link
-          href="/admin/suppliers/new"
-          className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-        >
-          + Add supplier
-        </Link>
+        <div className="flex flex-wrap gap-2.5">
+          <Link
+            href="/admin/suppliers/bulk"
+            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Bulk Add Links
+          </Link>
+          <Link
+            href="/admin/suppliers/new"
+            className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            + Add supplier
+          </Link>
+        </div>
       </div>
+
+      {params.bulk_created !== undefined && (
+        <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
+          Bulk import finished: added <strong>{params.bulk_created}</strong>{" "}
+          supplier(s), skipped <strong>{params.bulk_skipped || "0"}</strong>{" "}
+          duplicate/invalid link(s), and queued{" "}
+          <strong>{params.bulk_queued || "0"}</strong> sync job(s).
+        </p>
+      )}
 
       {params.created === "1" && (
         <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">

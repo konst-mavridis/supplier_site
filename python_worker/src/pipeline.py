@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from .ai_cleaner import clean_single_product_with_free_ai
+from .ai_cleaner import clean_single_product_with_free_ai, pick_best_cover_image_index
 from .config import WorkerConfig, load_config
 from .logger import StructuredLogger
 from .sanitizer import (
@@ -251,7 +251,7 @@ def run_supplier_sync_job(
                             "brand": resolved_brand,
                             "category": resolved_category,
                             "description": public_description,
-                            "attributes": {},
+                            "attributes": ai_verdict.attributes,
                             "status": cfg.imported_product_status,
                             "published_at": now_iso if cfg.imported_product_status == "published" else None,
                         }
@@ -262,6 +262,8 @@ def run_supplier_sync_job(
                         "title": public_title,
                         "description": public_description,
                     }
+                    if ai_verdict.attributes:
+                        update_fields["attributes"] = ai_verdict.attributes
                     if resolved_brand:
                         update_fields["brand"] = resolved_brand
                     if resolved_category:
@@ -304,11 +306,11 @@ def run_supplier_sync_job(
                     }
                 )
 
-                # Download, optimize to WebP <= 1000px, and upload to Cloudflare R2 (or Supabase fallback)
+                # Download & optimize to WebP <= 1000px, pick best cover photo (sort_order = 0), then upload to R2
+                prepared_images: list[tuple[str, Any]] = []
                 for img_idx, raw_img_url in enumerate(scraped.image_urls[: cfg.max_images_per_product]):
                     if abort_event.is_set():
                         raise SyncPipelineError("Sync job aborted", code="ABORTED", retryable=False)
-
                     try:
                         raw_bytes = session.get_image_bytes(raw_img_url)
                         optimized = optimize_image_bytes(
@@ -317,6 +319,27 @@ def run_supplier_sync_job(
                             max_width=cfg.webp_max_width,
                             webp_quality=cfg.webp_quality,
                         )
+                        prepared_images.append((raw_img_url, optimized))
+                    except Exception as img_exc:
+                        total_errors += 1
+                        db.record_sync_error(
+                            sync_run_id=run_id,
+                            supplier_product_id=sp_id,
+                            error_code="IMAGE_PROCESS_ERROR",
+                            message=str(img_exc),
+                            details={"imageIndex": img_idx},
+                        )
+
+                if len(prepared_images) > 1:
+                    best_idx = pick_best_cover_image_index(
+                        [(opt.data, opt.width, opt.height) for _, opt in prepared_images]
+                    )
+                    if best_idx > 0:
+                        best_item = prepared_images.pop(best_idx)
+                        prepared_images.insert(0, best_item)
+
+                for img_idx, (raw_img_url, optimized) in enumerate(prepared_images):
+                    try:
                         bucket_name, stored_path = storage.upload_optimized_image(
                             product_id=canonical_id,
                             index=img_idx,

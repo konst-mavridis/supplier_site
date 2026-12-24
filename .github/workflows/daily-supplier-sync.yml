@@ -1,0 +1,24 @@
+name: Daily Supplier Auto-Sync
+
+on:
+  schedule:
+    # Runs every day at 03:00 UTC
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-daily-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enqueue active supplier syncs & wake Python worker
+        env:
+          SITE_URL: ${{ secrets.NEXT_PUBLIC_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$SITE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Missing NEXT_PUBLIC_SITE_URL or CRON_SECRET repository secrets."
+            exit 1
+          fi
+          curl --fail-with-body -X POST "${SITE_URL%/}/api/cron/enqueue-syncs" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json"

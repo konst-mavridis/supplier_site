@@ -17,6 +17,9 @@ type RawCatalogQuery = {
   q?: string;
   category?: string;
   brand?: string;
+  color?: string;
+  fit?: string;
+  material?: string;
   availability?: string;
   sort?: string;
   page?: string;
@@ -69,6 +72,9 @@ async function CatalogContent({
   const q = raw.q?.trim() || "";
   const category = raw.category?.trim() || "";
   const brand = raw.brand?.trim() || "";
+  const color = raw.color?.trim() || "";
+  const fit = raw.fit?.trim() || "";
+  const material = raw.material?.trim() || "";
   const availability = raw.availability === "available" ? "available" : "all";
   const sort: CatalogSortOption = VALID_SORTS.includes(
     raw.sort as CatalogSortOption
@@ -83,6 +89,9 @@ async function CatalogContent({
       q,
       category,
       brand,
+      color,
+      fit,
+      material,
       availability,
       sort,
       page,
@@ -90,8 +99,28 @@ async function CatalogContent({
     }),
   ]);
 
+  // Fire-and-forget anonymous search demand logging (non-blocking)
+  if (q.length >= 2 && page === 1) {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    if (supabaseUrl && supabaseKey) {
+      fetch(`${supabaseUrl.replace(/\/+$/, "")}/rest/v1/rpc/log_catalog_search`, {
+        method: "POST",
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_query: q.slice(0, 120),
+          p_result_count: results.total,
+        }),
+      }).catch(() => {});
+    }
+  }
+
   const hasFilters = Boolean(
-    q || category || brand || availability === "available"
+    q || category || brand || color || fit || material || availability === "available"
   );
 
   return (
@@ -163,6 +192,78 @@ async function CatalogContent({
               ))}
             </select>
           </div>
+
+          {facets.colors.length > 0 && (
+            <div>
+              <label
+                htmlFor="filter-color"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-700"
+              >
+                Color
+              </label>
+              <select
+                id="filter-color"
+                name="color"
+                defaultValue={color}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-700"
+              >
+                <option value="">All colors</option>
+                {facets.colors.slice(0, 25).map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name} ({c.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {facets.fits.length > 0 && (
+            <div>
+              <label
+                htmlFor="filter-fit"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-700"
+              >
+                Fit
+              </label>
+              <select
+                id="filter-fit"
+                name="fit"
+                defaultValue={fit}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-700"
+              >
+                <option value="">All fits</option>
+                {facets.fits.slice(0, 15).map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.name} ({f.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {facets.materials.length > 0 && (
+            <div>
+              <label
+                htmlFor="filter-material"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-700"
+              >
+                Material
+              </label>
+              <select
+                id="filter-material"
+                name="material"
+                defaultValue={material}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-700"
+              >
+                <option value="">All materials</option>
+                {facets.materials.slice(0, 20).map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name} ({m.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label

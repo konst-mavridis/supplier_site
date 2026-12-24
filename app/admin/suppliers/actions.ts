@@ -86,6 +86,114 @@ export async function createSupplier(formData: FormData) {
   redirect("/admin/suppliers?created=1");
 }
 
+export async function bulkCreateSuppliers(formData: FormData) {
+  const { supabase, user } = await requireAdmin();
+
+  const rawLines = String(formData.get("supplier_links") ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (rawLines.length === 0) {
+    redirect("/admin/suppliers/bulk?error=empty");
+  }
+
+  const defaultPlatform = (String(formData.get("platform") ?? "yupoo")
+    .trim()
+    .toLowerCase() || "yupoo") as SupplierPlatform;
+  const platform: SupplierPlatform = ALLOWED_PLATFORMS.includes(defaultPlatform)
+    ? defaultPlatform
+    : "yupoo";
+  const queueSyncImmediately = formData.get("queue_sync") === "on";
+  const syncConfig = parseSupplierSyncConfig(formData);
+
+  let createdCount = 0;
+  let skippedCount = 0;
+  let queuedCount = 0;
+
+  for (const line of rawLines.slice(0, 100)) {
+    let customName = "";
+    let rawUrl = line;
+
+    // Support optional "Name | https://..." or "Name, https://..." syntax
+    const pipeIdx = line.indexOf("|");
+    if (pipeIdx > 0) {
+      customName = line.slice(0, pipeIdx).trim();
+      rawUrl = line.slice(pipeIdx + 1).trim();
+    }
+
+    // Auto-detect platform from URL if possible
+    const detectedPlatform: SupplierPlatform = /findqc\.com/i.test(rawUrl)
+      ? "findqc"
+      : /yupoo\.com/i.test(rawUrl)
+        ? "yupoo"
+        : platform;
+
+    const urlCheck = validateSupplierBaseUrl(rawUrl, detectedPlatform);
+    if (!urlCheck.ok) {
+      skippedCount++;
+      continue;
+    }
+
+    let derivedName = customName;
+    if (!derivedName) {
+      try {
+        const host = new URL(urlCheck.normalizedUrl).hostname;
+        const firstPart = host.split(".")[0] || "supplier";
+        derivedName = firstPart.charAt(0).toUpperCase() + firstPart.slice(1);
+      } catch {
+        derivedName = "Supplier";
+      }
+    }
+
+    const baseSlug = slugify(derivedName) || "supplier";
+    const { data: inserted, error } = await supabase
+      .from("suppliers")
+      .insert({
+        name: derivedName.slice(0, 100),
+        slug: baseSlug,
+        platform: detectedPlatform,
+        base_url: urlCheck.normalizedUrl,
+        status: "active",
+        sync_config: syncConfig,
+      })
+      .select("id")
+      .single();
+
+    if (error || !inserted) {
+      // Duplicate slug or URL -> skip idempotently
+      skippedCount++;
+      continue;
+    }
+
+    createdCount++;
+
+    if (queueSyncImmediately) {
+      const { error: syncErr } = await supabase.from("sync_runs").insert({
+        supplier_id: inserted.id,
+        status: "queued",
+        triggered_by: user.id,
+        max_attempts: 3,
+      });
+      if (!syncErr) {
+        queuedCount++;
+      }
+    }
+  }
+
+  if (queuedCount > 0) {
+    scheduleRemoteWorkerTick();
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/admin/suppliers");
+  revalidatePath("/admin/syncs");
+
+  redirect(
+    `/admin/suppliers?bulk_created=${createdCount}&bulk_skipped=${skippedCount}&bulk_queued=${queuedCount}`
+  );
+}
+
 export async function updateSupplierStatus(formData: FormData) {
   const { supabase } = await requireAdmin();
 
