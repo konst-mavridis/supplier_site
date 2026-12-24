@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { notifyManualSyncQueued } from "@/app/lib/discord";
 import { isValidUuid } from "@/app/lib/validation";
+import { scheduleRemoteWorkerTick } from "@/app/lib/worker-trigger";
 import { requireAdmin } from "../../utils/supabase/admin";
 
 export async function startManualSyncAction(formData: FormData) {
@@ -46,6 +47,8 @@ export async function startManualSyncAction(formData: FormData) {
     supplierName: supplier.name,
     platform: supplier.platform,
   });
+
+  scheduleRemoteWorkerTick();
 
   revalidatePath("/admin");
   revalidatePath("/admin/syncs");
@@ -105,9 +108,18 @@ export async function retrySyncRunAction(formData: FormData) {
     platform: sup.platform,
   });
 
+  scheduleRemoteWorkerTick();
+
   revalidatePath("/admin");
   revalidatePath("/admin/syncs");
   redirect("/admin/syncs?retried=1");
+}
+
+export async function wakeRemoteWorkerAction() {
+  await requireAdmin();
+  scheduleRemoteWorkerTick();
+  revalidatePath("/admin/syncs");
+  redirect("/admin/syncs?woken=1");
 }
 
 export async function cancelQueuedSyncAction(formData: FormData) {

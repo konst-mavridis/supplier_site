@@ -95,8 +95,26 @@ npm test
   - `NEXT_PUBLIC_SITE_URL` (`https://your-domain.com`)
   - `DISCORD_WEBHOOK_URL` *(server-only)*
   - `REQUEST_RATE_LIMIT_SALT` *(random 32+ char secret, server-only)*
+  - `WORKER_SITE_URL` (`https://worker-alpha-three.vercel.app`)
+  - `WORKER_TRIGGER_SECRET` *(shared 32+ char secret matching the worker Vercel project)*
 
-### 3. Worker Hosting (Docker / Railway / Fly.io / Render / systemd)
+### 3A. Separate Vercel Serverless Worker Deployment (`https://worker-alpha-three.vercel.app`)
+- In Vercel Project Settings for the worker deployment:
+  - Set **Root Directory** to `worker`.
+  - Add Environment Variables:
+    - `SUPABASE_URL`
+    - `SUPABASE_SERVICE_ROLE_KEY` (`sb_secret_...`)
+    - `WORKER_ID` (`vercel-worker`)
+    - `WORKER_TRIGGER_SECRET` *(same 32+ char secret set on the Next.js site)*
+    - `CRON_SECRET` *(same 32+ char secret, used automatically by Vercel Cron)*
+    - `SERVERLESS_TIME_BUDGET_MS` (`44000` for Hobby 60s limit; up to `240000` on Vercel Pro)
+    - `DISCORD_WEBHOOK_URL` *(optional)*
+- How it works on Vercel:
+  - `GET /` serves the safe readiness check (`worker/api/index.ts`).
+  - `POST /api/tick` (`worker/api/tick.ts`, `maxDuration: 60`) authenticates `Authorization: Bearer <WORKER_TRIGGER_SECRET>`, recovers stale jobs, claims a queued job atomically, imports unseen items incrementally within the 44s serverless budget (persisting each item immediately so work is never lost), and automatically chains continuation batches for large catalogs (75+ albums).
+  - Clicking **Start Manual Sync**, **Sync Now**, **Retry**, or **Wake Remote Worker** in `/admin/syncs` automatically triggers `https://worker-alpha-three.vercel.app/api/tick` in the background via Next.js 16 `after()`, backed by the daily Vercel Cron in `worker/vercel.json`.
+
+### 3B. Optional Long-Running Container / VPS Worker Hosting (Docker / Railway / Fly.io)
 - Build and run `worker/Dockerfile` (runs as non-root `worker` user) with root directory set to `worker/`.
 - Configure `worker/.env` variables in your host's secret manager (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY=sb_secret_...`, unique `WORKER_ID` per replica, `DISCORD_WEBHOOK_URL`, and optional threshold overrides).
 - Ensure your process supervisor sends `SIGTERM` on deploy/restart and allows at least `SHUTDOWN_GRACE_MS` (default 20s) before `SIGKILL` so active imports finish or release cleanly.

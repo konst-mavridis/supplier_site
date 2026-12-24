@@ -156,6 +156,7 @@ export async function downloadAndStoreProductImage(params: {
   supabase: SupabaseClient;
   productId: string;
   imageUrl: string;
+  refererUrl?: string;
   altText: string | null;
   sortOrder: number;
   autoApproveLicense: boolean;
@@ -169,12 +170,25 @@ export async function downloadAndStoreProductImage(params: {
     throw new Error("Refusing non-HTTPS image URL");
   }
 
+  const headers: Record<string, string> = {
+    "User-Agent": BOT_USER_AGENT,
+    Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+  };
+
+  if (params.refererUrl) {
+    try {
+      headers.Referer = `${new URL(params.refererUrl).origin}/`;
+    } catch {
+      // ignore malformed referer
+    }
+  }
+
   const res = await fetchImpl(parsed.toString(), {
     method: "GET",
-    headers: { "User-Agent": BOT_USER_AGENT },
+    headers,
     signal: AbortSignal.any([
       params.signal,
-      AbortSignal.timeout(params.timeoutMs ?? 15_000),
+      AbortSignal.timeout(params.timeoutMs ?? 20_000),
     ]),
   });
 

@@ -2,15 +2,21 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isValidUuid } from "@/app/lib/validation";
 import { requireAdmin } from "../../../utils/supabase/admin";
-import { queueSupplierSyncFromSuppliers } from "../actions";
+import {
+  promoteUnmatchedSupplierProductsAction,
+  queueSupplierSyncFromSuppliers,
+} from "../actions";
 
 export default async function SupplierDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ promoted?: string }>;
 }) {
   const { supabase } = await requireAdmin();
   const { id } = await params;
+  const query = await searchParams;
 
   if (!isValidUuid(id)) {
     notFound();
@@ -169,9 +175,30 @@ export default async function SupplierDetailPage({
 
       {/* Imported Supplier Products */}
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold">
-          Recent Supplier Products ({items?.length ?? 0})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">
+            Recent Supplier Products ({items?.length ?? 0})
+          </h2>
+
+          {items && items.some((sp) => !sp.canonical_product_id) && (
+            <form action={promoteUnmatchedSupplierProductsAction}>
+              <input type="hidden" name="supplier_id" value={supplier.id} />
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-900 px-3.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-800"
+              >
+                Promote All Unmatched to Draft Products
+              </button>
+            </form>
+          )}
+        </div>
+
+        {query.promoted === "1" && (
+          <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-3 text-xs text-emerald-300">
+            Promoted unmatched supplier items into draft canonical products.
+          </p>
+        )}
+
         <div className="overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-900 text-xs uppercase text-slate-400">
@@ -203,7 +230,27 @@ export default async function SupplierDetailPage({
                           {canonical.title}
                         </Link>
                       ) : (
-                        <span className="text-slate-500">Unlinked</span>
+                        <form
+                          action={promoteUnmatchedSupplierProductsAction}
+                          className="inline"
+                        >
+                          <input
+                            type="hidden"
+                            name="supplier_id"
+                            value={supplier.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="supplier_product_id"
+                            value={sp.id}
+                          />
+                          <button
+                            type="submit"
+                            className="rounded bg-slate-800 px-2.5 py-1 text-xs text-emerald-300 hover:bg-slate-700"
+                          >
+                            + Create Draft Product
+                          </button>
+                        </form>
                       )}
                     </td>
                     <td className="p-3.5 text-xs text-slate-400">

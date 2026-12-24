@@ -1,4 +1,8 @@
+import dns from "node:dns";
 import { assertValidServiceRoleKey, config } from "./config";
+
+// Prefer IPv4 first to prevent 10s dual-stack IPv6 connect timeouts against overseas CDNs
+dns.setDefaultResultOrder("ipv4first");
 import { createLogger } from "./logger";
 import {
   notifyCriticalWorkerError,

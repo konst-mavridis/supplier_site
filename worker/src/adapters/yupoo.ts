@@ -13,6 +13,52 @@ import {
 
 const YUPOO_DOMAINS = ["yupoo.com"];
 
+/**
+ * Normalizes a Yupoo album URL while preserving the mandatory `uid` query parameter
+ * required by `*.x.yupoo.com` multi-tenant album routes (without `?uid=1`,
+ * `*.x.yupoo.com/albums/<id>` returns HTTP 404).
+ */
+export function buildCanonicalYupooAlbumUrl(
+  rawHref: string,
+  originUrl: URL
+): string {
+  const resolved = new URL(rawHref, originUrl.origin);
+  const uid =
+    resolved.searchParams.get("uid") ??
+    (resolved.hostname.toLowerCase().endsWith(".x.yupoo.com") ? "1" : null);
+
+  resolved.search = "";
+  resolved.hash = "";
+
+  if (uid) {
+    resolved.searchParams.set("uid", uid);
+  }
+
+  return resolved.toString();
+}
+
+function normalizeYupooImageUrl(raw: string): string {
+  const trimmed = decodeHtmlEntities(raw.trim());
+  if (trimmed.startsWith("//")) {
+    return `https:${trimmed}`;
+  }
+  return trimmed.replace(/^http:/i, "https:");
+}
+
+function extractPhotoDedupeKey(imageUrl: string): string {
+  // photo.yupoo.com/<store>/<photoHash>/<size>.jpg -> deduplicate by <store>/<photoHash>
+  try {
+    const u = new URL(imageUrl);
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (u.hostname.toLowerCase().includes("yupoo.com") && parts.length >= 3) {
+      return `${parts[0]}/${parts[1]}`.toLowerCase();
+    }
+  } catch {
+    // ignore
+  }
+  return imageUrl.toLowerCase();
+}
+
 export class YupooAdapter implements SourceAdapter {
   readonly platform = "yupoo" as const;
 
@@ -47,14 +93,16 @@ export class YupooAdapter implements SourceAdapter {
     const originUrl = this.validateOrigin(supplier.base_url);
     const client = new CompliantHttpClient(ctx.fetchFn);
 
-    const albumsEntryUrl = originUrl.pathname.includes("/albums")
-      ? originUrl.toString()
-      : new URL("/albums", originUrl.origin).toString();
+    const albumsEntryUrl =
+      originUrl.pathname.includes("/albums") ||
+      originUrl.pathname.includes("/categories")
+        ? originUrl.toString()
+        : new URL("/albums", originUrl.origin).toString();
 
     const html = await client.getText(albumsEntryUrl, YUPOO_DOMAINS, ctx);
     const seen = new Map<string, DiscoveredSourceItem>();
 
-    // Match standard authorized Yupoo album anchors: href="/albums/123456..."
+    // Match standard authorized Yupoo album anchors: href="/albums/123456?uid=1..."
     const anchorRegex =
       /<a\b[^>]*href=["']([^"']*\/albums\/(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
 
@@ -68,9 +116,7 @@ export class YupooAdapter implements SourceAdapter {
 
       if (seen.has(albumId)) continue;
 
-      const resolved = new URL(rawHref, originUrl.origin);
-      resolved.search = "";
-      resolved.hash = "";
+      const canonicalAlbumUrl = buildCanonicalYupooAlbumUrl(rawHref, originUrl);
 
       const titleAttrMatch = match[0].match(/\btitle=["']([^"']+)["']/i);
       const textHint = stripHtmlTags(innerHtml);
@@ -78,10 +124,19 @@ export class YupooAdapter implements SourceAdapter {
         ? decodeHtmlEntities(titleAttrMatch[1])
         : textHint || undefined;
 
+      // Capture album cover thumbnail if present inside the album card anchor
+      const coverMatch = innerHtml.match(
+        /(?:data-origin-src|data-src|src)=["']((?:https?:)?\/\/[a-z0-9.-]*yupoo\.com\/[^"'\s]+)["']/i
+      );
+      const thumbnailHint = coverMatch
+        ? normalizeYupooImageUrl(coverMatch[1])
+        : undefined;
+
       seen.set(albumId, {
         externalId: albumId,
-        sourceUrl: resolved.toString(),
+        sourceUrl: canonicalAlbumUrl,
         titleHint,
+        thumbnailHint,
       });
     }
 
@@ -96,17 +151,33 @@ export class YupooAdapter implements SourceAdapter {
     const client = new CompliantHttpClient(ctx.fetchFn);
     const html = await client.getText(item.sourceUrl, YUPOO_DOMAINS, ctx);
 
-    // Extract album title from standard Yupoo title containers or <title>
-    const galleryTitleMatch =
-      html.match(
-        /class=["'][^"']*showalbumheader__gallerytitle[^"']*["'][^>]*>([\s\S]*?)<\//i
-      ) ??
-      html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i) ??
-      html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    // Extract album title reliably across nested <span data-name="...">, <h2>, og:title, or <title>
+    const dataNameMatch = html.match(
+      /showalbumheader__gallerytitle[\s\S]{0,300}?\bdata-name=["']([^"']+)["']/i
+    );
+    const h2GalleryMatch = html.match(
+      /<h[12][^>]*class=["'][^"']*showalbumheader__gallerytitle[^"']*["'][^>]*>([\s\S]*?)<\/h[12]>/i
+    );
+    const spanGalleryMatch = html.match(
+      /class=["'][^"']*showalbumheader__gallerytitle[^"']*["'][^>]*>([^<]+)</i
+    );
+    const ogTitleMatch = html.match(
+      /<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i
+    );
+    const docTitleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
 
-    const rawTitle = galleryTitleMatch
-      ? stripHtmlTags(galleryTitleMatch[1]).replace(/\s*\|\s*Yupoo.*$/i, "").trim()
-      : item.titleHint ?? `Album ${item.externalId}`;
+    const candidateTitles = [
+      dataNameMatch ? decodeHtmlEntities(dataNameMatch[1]) : "",
+      h2GalleryMatch ? stripHtmlTags(h2GalleryMatch[1]) : "",
+      spanGalleryMatch ? decodeHtmlEntities(spanGalleryMatch[1]) : "",
+      ogTitleMatch ? decodeHtmlEntities(ogTitleMatch[1]) : "",
+      docTitleMatch ? stripHtmlTags(docTitleMatch[1]) : "",
+    ]
+      .map((t) => t.replace(/\s*\|\s*Yupoo.*$/i, "").trim())
+      .filter((t) => t.length > 0 && t.toLowerCase() !== "yupoo");
+
+    const rawTitle =
+      candidateTitles[0] || item.titleHint || `Album ${item.externalId}`;
 
     const subtitleMatch =
       html.match(
@@ -123,7 +194,6 @@ export class YupooAdapter implements SourceAdapter {
     const combinedText = `${rawTitle} ${description ?? ""}`;
     const priceInfo = extractPriceFromText(combinedText);
 
-    // Extract SKU / model code token if present (e.g., [ABC-123] or Code: XY99)
     const attributes: Record<string, string | number | boolean | string[]> = {};
     const codeMatch = combinedText.match(
       /\b(?:code|sku|style|item|model)\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{2,24})\b/i
@@ -139,25 +209,45 @@ export class YupooAdapter implements SourceAdapter {
       attributes.sizes = sizeMatch[1].trim();
     }
 
-    // Extract permitted Yupoo photo URLs (data-origin-src or src on photo.yupoo.com)
-    const imageSet = new Set<string>();
-    const imgRegex =
-      /(?:data-origin-src|data-src|src)=["']((?:https?:)?\/\/[a-z0-9.-]*yupoo\.com\/[^"'\s]+?\.(?:jpg|jpeg|png|webp))["']/gi;
-    let imgMatch: RegExpExecArray | null;
-    while ((imgMatch = imgRegex.exec(html)) !== null) {
-      if (imageSet.size >= 8) break;
-      const rawImg = imgMatch[1].startsWith("//")
-        ? `https:${imgMatch[1]}`
-        : imgMatch[1].replace(/^http:/i, "https:");
-      // Skip tiny UI icons/avatars
-      if (/avatar|icon|logo|small\./i.test(rawImg)) continue;
-      imageSet.add(rawImg);
+    // Prioritize highest-resolution `data-origin-src`, then `data-src`, then `src`,
+    // deduplicating by Yupoo photo hash folder so we don't grab small+big of the same photo.
+    const photosByKey = new Map<string, string>();
+    const attrPriority = ["data-origin-src", "data-src", "src"];
+
+    for (const attr of attrPriority) {
+      const regex = new RegExp(
+        `${attr}=["']((?:https?:)?\\/\\/[a-z0-9.-]*yupoo\\.com\\/[^"'\\s]+?\\.(?:jpg|jpeg|png|webp)(?:\\?[^"'\\s]*)?)["']`,
+        "gi"
+      );
+      let imgMatch: RegExpExecArray | null;
+      while ((imgMatch = regex.exec(html)) !== null) {
+        if (photosByKey.size >= 8) break;
+        const normalizedImg = normalizeYupooImageUrl(imgMatch[1]);
+        if (/avatar|icon|logo|qrcode|\/small\./i.test(normalizedImg)) continue;
+        const key = extractPhotoDedupeKey(normalizedImg);
+        if (!photosByKey.has(key)) {
+          photosByKey.set(key, normalizedImg);
+        }
+      }
     }
+
+    if (
+      photosByKey.size === 0 &&
+      item.thumbnailHint &&
+      !/avatar|icon|logo/i.test(item.thumbnailHint)
+    ) {
+      photosByKey.set(
+        extractPhotoDedupeKey(item.thumbnailHint),
+        item.thumbnailHint
+      );
+    }
+
+    const imageUrls = Array.from(photosByKey.values()).slice(0, 8);
 
     return {
       externalId: item.externalId,
       sourceUrl: item.sourceUrl,
-      title: rawTitle || `Album ${item.externalId}`,
+      title: rawTitle,
       description,
       brand: supplier.sync_config?.defaultBrand ?? null,
       category: supplier.sync_config?.defaultCategory ?? null,
@@ -166,11 +256,11 @@ export class YupooAdapter implements SourceAdapter {
         supplier.sync_config?.defaultCurrency ?? priceInfo.currency ?? "CNY",
       availability: priceInfo.price !== null ? "available" : "unknown",
       attributes,
-      imageUrls: Array.from(imageSet),
+      imageUrls,
       rawData: {
         platform: "yupoo",
         albumId: item.externalId,
-        extractedImageCount: imageSet.size,
+        extractedImageCount: imageUrls.length,
       },
     };
   }

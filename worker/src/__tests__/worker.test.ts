@@ -7,7 +7,10 @@ import {
   CompliantHttpClient,
   isDisallowedByRobotsTxt,
 } from "../adapters/types";
-import { YupooAdapter } from "../adapters/yupoo";
+import {
+  YupooAdapter,
+  buildCanonicalYupooAlbumUrl,
+} from "../adapters/yupoo";
 import { deduplicateBatch } from "../pipeline/deduplicate";
 import { matchAgainstCanonicalCatalog } from "../pipeline/match";
 import { normalizeExtractedProduct } from "../pipeline/normalize";
@@ -363,6 +366,19 @@ describe("Adapters, Compliance, Matching Engine & Image Validation", () => {
     const discovered = await yupooAdapter.discover(supplier, ctx);
     assert.equal(discovered.length, 1);
     assert.equal(discovered[0].externalId, "987654");
+    assert.equal(
+      discovered[0].sourceUrl,
+      "https://store.x.yupoo.com/albums/987654?uid=1"
+    );
+
+    // Regression check: *.x.yupoo.com MUST preserve/inject ?uid=1 to avoid HTTP 404
+    assert.equal(
+      buildCanonicalYupooAlbumUrl(
+        "/albums/245110598?uid=1&isSubCate=false",
+        new URL("https://firerep.x.yupoo.com/albums/")
+      ),
+      "https://firerep.x.yupoo.com/albums/245110598?uid=1"
+    );
 
     const extracted = await yupooAdapter.extract(discovered[0], supplier, ctx);
     const normalized = normalizeExtractedProduct(extracted);

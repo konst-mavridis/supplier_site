@@ -50,7 +50,7 @@ export const config = {
   ),
   shutdownGraceMs: positiveInteger("SHUTDOWN_GRACE_MS", 20000),
   adapterRequestDelayMs: positiveInteger("ADAPTER_REQUEST_DELAY_MS", 800),
-  adapterTimeoutMs: positiveInteger("ADAPTER_TIMEOUT_MS", 15000),
+  adapterTimeoutMs: positiveInteger("ADAPTER_TIMEOUT_MS", 25000),
   adapterMaxItemsPerSync: positiveInteger("ADAPTER_MAX_ITEMS_PER_SYNC", 100),
   matchAutoThreshold: autoMatchThreshold,
   matchReviewThreshold: reviewMatchThreshold,

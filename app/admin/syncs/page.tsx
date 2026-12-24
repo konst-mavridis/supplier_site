@@ -5,6 +5,7 @@ import {
   cancelQueuedSyncAction,
   retrySyncRunAction,
   startManualSyncAction,
+  wakeRemoteWorkerAction,
 } from "./actions";
 
 const TABS: readonly ("all" | SyncRunStatus)[] = [
@@ -34,6 +35,7 @@ export default async function SyncRunsPage({
     queued?: string;
     retried?: string;
     cancelled?: string;
+    woken?: string;
     error?: string;
   }>;
 }) {
@@ -80,35 +82,46 @@ export default async function SyncRunsPage({
           </p>
         </div>
 
-        {/* Manual Sync Launcher */}
-        {activeSuppliers && activeSuppliers.length > 0 && (
-          <form
-            action={startManualSyncAction}
-            className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-2.5"
-          >
-            <label htmlFor="sync-supplier" className="sr-only">
-              Select supplier
-            </label>
-            <select
-              id="sync-supplier"
-              name="supplier_id"
-              required
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-            >
-              {activeSuppliers.map((sup) => (
-                <option key={sup.id} value={sup.id}>
-                  {sup.name} ({sup.platform.toUpperCase()})
-                </option>
-              ))}
-            </select>
+        {/* Manual Sync Launcher & Remote Worker Trigger */}
+        <div className="flex flex-wrap items-center gap-2">
+          <form action={wakeRemoteWorkerAction}>
             <button
               type="submit"
-              className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
             >
-              Start Manual Sync
+              Wake Remote Worker
             </button>
           </form>
-        )}
+
+          {activeSuppliers && activeSuppliers.length > 0 && (
+            <form
+              action={startManualSyncAction}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-2"
+            >
+              <label htmlFor="sync-supplier" className="sr-only">
+                Select supplier
+              </label>
+              <select
+                id="sync-supplier"
+                name="supplier_id"
+                required
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              >
+                {activeSuppliers.map((sup) => (
+                  <option key={sup.id} value={sup.id}>
+                    {sup.name} ({sup.platform.toUpperCase()})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                Start Manual Sync
+              </button>
+            </form>
+          )}
+        </div>
       </div>
 
       {/* Status Tabs */}
@@ -128,13 +141,15 @@ export default async function SyncRunsPage({
         ))}
       </div>
 
-      {(params.queued || params.retried || params.cancelled) && (
+      {(params.queued || params.retried || params.cancelled || params.woken) && (
         <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
           {params.queued
-            ? "Manual synchronization job queued."
+            ? "Manual synchronization job queued and worker notified."
             : params.retried
-              ? "Retry job queued."
-              : "Queued synchronization job cancelled."}
+              ? "Retry job queued and worker notified."
+              : params.woken
+                ? "Remote worker tick dispatched."
+                : "Queued synchronization job cancelled."}
         </p>
       )}
 

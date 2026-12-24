@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { createClient } from "@/app/utils/supabase/server";
 import { logout } from "@/app/logout/actions";
 
 async function HeaderAccountSlot() {
+  // Prevent @supabase/auth-js synchronous Date.now() token checks from executing
+  // during Next.js 16 Partial Prefetching runtime prerenders after cookies() resolves.
+  await io();
   const supabase = createClient(await cookies());
   const {
     data: { user },
