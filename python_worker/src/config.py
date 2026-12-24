@@ -70,6 +70,8 @@ class WorkerConfig:
     # Scraping & Catalog Ingestion
     imported_product_status: str
     delay_seconds: float
+    album_concurrency: int
+    image_concurrency: int
     max_pages: int | None
     max_items_per_sync: int
     max_images_per_product: int
@@ -133,7 +135,9 @@ def load_config() -> WorkerConfig:
         r2_bucket_name=_env_str("R2_BUCKET_NAME", "yupoo-images"),
         r2_public_base_url=_env_str("R2_PUBLIC_BASE_URL").rstrip("/"),
         imported_product_status=product_status,
-        delay_seconds=_env_float("DELAY_SECONDS", 1.5, minimum=0.2),
+        delay_seconds=_env_float("DELAY_SECONDS", 0.35, minimum=0.1),
+        album_concurrency=max(1, min(6, _env_int("YUPOO_CONCURRENCY", 3, minimum=1))),
+        image_concurrency=max(1, min(10, _env_int("IMAGE_CONCURRENCY", 6, minimum=1))),
         max_pages=max_pages_raw if max_pages_raw > 0 else None,
         max_items_per_sync=_env_int("MAX_ITEMS_PER_SYNC", 250, minimum=1),
         max_images_per_product=_env_int("MAX_IMAGES_PER_PRODUCT", 8, minimum=1),

@@ -65,7 +65,7 @@ def optimize_image_bytes(
             img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
 
         out = io.BytesIO()
-        img.save(out, format="WEBP", quality=webp_quality, method=6)
+        img.save(out, format="WEBP", quality=webp_quality, method=4)
         payload = out.getvalue()
         digest = hashlib.sha256(payload).hexdigest()
 

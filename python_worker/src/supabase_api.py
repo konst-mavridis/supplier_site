@@ -197,6 +197,17 @@ class SupabaseServiceClient:
             prefer="resolution=merge-duplicates,return=minimal",
         )
 
+    def upsert_product_image_rows(self, payloads: list[dict[str, Any]]) -> None:
+        if not payloads:
+            return
+        self._rest(
+            "POST",
+            "product_images",
+            params={"on_conflict": "storage_bucket,storage_path"},
+            json_body=payloads,
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
     def record_sync_error(
         self,
         sync_run_id: str,
