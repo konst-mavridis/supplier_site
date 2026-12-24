@@ -217,6 +217,217 @@ async function callGroqFreeBatch(
   return Array.isArray(parsed) ? (parsed as AiCleanedProductResult[]) : null;
 }
 
+export interface VisionAnalysisInput {
+  id: string;
+  rawTitle: string;
+  rawDescription: string;
+  imageUrls: string[];
+  brand?: string | null;
+  category?: string | null;
+}
+
+export interface VisionAnalysisResult extends AiCleanedProductResult {
+  bestImageIndex: number;
+  usedVision: boolean;
+}
+
+/**
+ * Deterministic de-obfuscation for censored supplier titles (e.g. "Esse*ential" -> "Essential")
+ * used as fallback when GEMINI_API_KEY is not configured.
+ */
+export function deobfuscateTitleSpelling(title: string): string {
+  return title
+    .replace(/([a-zA-Z])\*+([a-zA-Z])/g, "$1$2")
+    .replace(/\*+/g, "")
+    .replace(/\bess+e?nt[ia]+l\b/gi, "Essential")
+    .replace(/\bess+e?nt[ia]+ls\b/gi, "Essentials")
+    .replace(/\bshort\b/gi, "Shorts")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+async function fetchImageAsBase64(
+  url: string
+): Promise<{ mimeType: string; data: string } | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const contentType = res.headers.get("content-type") || "image/webp";
+    if (!contentType.startsWith("image/")) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength === 0 || buf.byteLength > 4 * 1024 * 1024) return null;
+    return {
+      mimeType: contentType.split(";")[0].trim(),
+      data: buf.toString("base64"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Uses free Google Gemini Vision (gemini-2.5-flash) to inspect up to 4 product photos:
+ * - De-obfuscates censored seller titles (e.g. "Esse*ential short" -> "Essential Shorts")
+ * - Identifies exact Brand, Category, and Attributes (color, fit, material, season)
+ * - Selects the best front-facing cover image index (avoiding size charts/banners)
+ * - Detects non-product Discord/WhatsApp/notice albums
+ */
+export async function analyzeProductWithFreeVisionAi(
+  input: VisionAnalysisInput,
+  forbiddenTerms: string[] = []
+): Promise<VisionAnalysisResult> {
+  const ruleCheck = detectNonProductByRules(
+    input.rawTitle,
+    input.rawDescription
+  );
+  if (ruleCheck.isNonProduct) {
+    return {
+      id: input.id,
+      isRealProduct: false,
+      rejectionReason: ruleCheck.reason,
+      cleanTitle: sanitizePublicTitle(input.rawTitle, input.id, forbiddenTerms),
+      cleanDescription: null,
+      brand: null,
+      category: null,
+      attributes: {},
+      bestImageIndex: 0,
+      usedVision: false,
+    };
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const candidateUrls = input.imageUrls.slice(0, 4);
+
+  if (geminiKey) {
+    try {
+      const encodedImages = (
+        await Promise.all(candidateUrls.map((u) => fetchImageAsBase64(u)))
+      ).filter((x): x is { mimeType: string; data: string } => x !== null);
+
+      const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+
+      const parts: Array<
+        { text: string } | { inlineData: { mimeType: string; data: string } }
+      > = [
+        {
+          text: [
+            "You are an expert e-commerce fashion catalog curator.",
+            "Inspect the product photos (indexed 0 to " +
+              Math.max(0, encodedImages.length - 1) +
+              ") and the raw supplier listing below.",
+            "Tasks:",
+            "1. Set isRealProduct=false if this is a supplier Discord/WhatsApp/WeChat contact card, store notice, or non-product.",
+            "2. Rename the product to its REAL, clean, properly spelled English product title based on the photos and title. De-obfuscate censored brand names (e.g. 'Esse*ential short' -> 'Essential Shorts', 'N*ke' -> 'Nike', 'St*ssy' -> 'Stussy'). Remove price codes (P180, ¥220), seller names, and URLs.",
+            "3. Set brand (e.g. 'Essentials', 'Nike', 'Stussy', 'Carhartt', 'Corteiz', 'Balenciaga') and category (e.g. 'Shorts', 'Hoodies', 'T-Shirts', 'Jackets', 'Pants', 'Sneakers', 'Accessories').",
+            "4. Write a concise 1-2 sentence cleanDescription with NO Weidian/Taobao/Yupoo/Discord/WhatsApp links.",
+            "5. Extract attributes: { color, fit, material, season }.",
+            "6. Set bestImageIndex (0-based integer) to the SINGLE cleanest full front-facing product photo. NEVER pick a size chart, measurement table, text banner, or extreme close-up.",
+            'Return ONLY valid JSON: {"isRealProduct":true,"rejectionReason":null,"cleanTitle":"...","cleanDescription":"...","brand":"...","category":"...","attributes":{"color":"...","fit":"...","material":"...","season":"..."},"bestImageIndex":0}',
+            `RAW INPUT: ${JSON.stringify({
+              title: input.rawTitle.slice(0, 240),
+              description: input.rawDescription.slice(0, 800),
+            })}`,
+          ].join("\n"),
+        },
+        ...encodedImages.map((img) => ({ inlineData: img })),
+      ];
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+          },
+        }),
+        signal: AbortSignal.timeout(25_000),
+      });
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (rawText) {
+          const parsed = JSON.parse(rawText) as Partial<VisionAnalysisResult>;
+          const cleanTitle = sanitizePublicTitle(
+            deobfuscateTitleSpelling(parsed.cleanTitle || input.rawTitle),
+            input.id,
+            forbiddenTerms
+          );
+          const cleanDescription = sanitizePublicDescription(
+            parsed.cleanDescription ?? "",
+            forbiddenTerms
+          );
+          const bestIdx =
+            typeof parsed.bestImageIndex === "number" &&
+            parsed.bestImageIndex >= 0 &&
+            parsed.bestImageIndex < candidateUrls.length
+              ? Math.floor(parsed.bestImageIndex)
+              : 0;
+
+          return {
+            id: input.id,
+            isRealProduct: parsed.isRealProduct !== false,
+            rejectionReason:
+              parsed.isRealProduct === false
+                ? parsed.rejectionReason || "Filtered by Vision AI"
+                : null,
+            cleanTitle,
+            cleanDescription,
+            brand:
+              typeof parsed.brand === "string" && parsed.brand.trim()
+                ? parsed.brand.trim().slice(0, 100)
+                : input.brand ?? null,
+            category:
+              typeof parsed.category === "string" && parsed.category.trim()
+                ? parsed.category.trim().slice(0, 100)
+                : input.category ?? null,
+            attributes: extractAttributesByRules(
+              `${cleanTitle} ${cleanDescription ?? ""}`,
+              parsed.attributes
+            ),
+            bestImageIndex: bestIdx,
+            usedVision: encodedImages.length > 0,
+          };
+        }
+      }
+    } catch {
+      // Fall through to deterministic de-obfuscation
+    }
+  }
+
+  const fallbackTitle = sanitizePublicTitle(
+    deobfuscateTitleSpelling(input.rawTitle),
+    input.id,
+    forbiddenTerms
+  );
+  const fallbackDesc = sanitizePublicDescription(
+    input.rawDescription,
+    forbiddenTerms
+  );
+
+  return {
+    id: input.id,
+    isRealProduct: true,
+    rejectionReason: null,
+    cleanTitle: fallbackTitle,
+    cleanDescription: fallbackDesc,
+    brand: input.brand ?? null,
+    category: input.category ?? null,
+    attributes: extractAttributesByRules(
+      `${fallbackTitle} ${fallbackDesc ?? ""}`
+    ),
+    bestImageIndex: 0,
+    usedVision: false,
+  };
+}
+
 export function getConfiguredAiProvider(): "gemini" | "groq" | "rules-only" {
   if (process.env.GEMINI_API_KEY?.trim()) return "gemini";
   if (process.env.GROQ_API_KEY?.trim()) return "groq";

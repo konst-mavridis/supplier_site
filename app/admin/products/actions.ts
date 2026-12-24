@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import {
+  analyzeProductWithFreeVisionAi,
   cleanProductsWithFreeAi,
   getConfiguredAiProvider,
   type AiCleanCandidate,
@@ -595,5 +596,205 @@ export async function cleanExistingCatalogWithAiAction() {
   invalidateCatalogCache();
   redirect(
     `/admin/products?ai_cleaned=1&removed=${removedCount}&updated=${updatedCount}&provider=${encodeURIComponent(provider)}`
+  );
+}
+
+function resolveUpstreamImageUrl(bucket: string, storagePath: string): string | null {
+  if (storagePath.startsWith("https://") || storagePath.startsWith("http://")) {
+    return storagePath;
+  }
+  if (bucket === "cloudflare-r2") {
+    const base = (
+      process.env.R2_PUBLIC_BASE_URL?.trim() ||
+      process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL?.trim() ||
+      "https://pub-b4c60fb9d48444db81f149ad37b30ca4.r2.dev"
+    ).replace(/\/+$/, "");
+    return `${base}/${storagePath.replace(/^\/+/, "")}`;
+  }
+  const supaUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
+  if (!supaUrl) return null;
+  return `${supaUrl}/storage/v1/object/public/${encodeURIComponent(bucket)}/${storagePath}`;
+}
+
+export async function visionOptimizeSingleProductAction(formData: FormData) {
+  const { supabase } = await requireAdmin();
+  const productId = getField(formData, "product_id");
+  if (!isValidUuid(productId)) {
+    redirect("/admin/products?error=invalid_id");
+  }
+
+  const [{ data: product }, { data: images }] = await Promise.all([
+    supabase
+      .from("products")
+      .select("id, title, slug, description, brand, category, attributes, status")
+      .eq("id", productId)
+      .single(),
+    supabase
+      .from("product_images")
+      .select("id, storage_bucket, storage_path, sort_order")
+      .eq("product_id", productId)
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true }),
+  ]);
+
+  if (!product) {
+    redirect("/admin/products?error=invalid_id");
+  }
+
+  const imgList = images ?? [];
+  const imageUrls = imgList
+    .map((img) => resolveUpstreamImageUrl(img.storage_bucket, img.storage_path))
+    .filter((u): u is string => Boolean(u));
+
+  const result = await analyzeProductWithFreeVisionAi({
+    id: product.id,
+    rawTitle: product.title,
+    rawDescription: product.description ?? "",
+    imageUrls,
+    brand: product.brand,
+    category: product.category,
+  });
+
+  if (!result.isRealProduct) {
+    await supabase
+      .from("products")
+      .update({ status: "archived" })
+      .eq("id", product.id);
+    invalidateCatalogCache(product.slug);
+    redirect(`/admin/products/${product.id}/edit?saved=1`);
+  }
+
+  const mergedAttrs = {
+    ...((product.attributes as Record<string, unknown> | null) ?? {}),
+    ...(result.attributes ?? {}),
+  };
+
+  await supabase
+    .from("products")
+    .update({
+      title: result.cleanTitle || product.title,
+      description: result.cleanDescription,
+      brand: result.brand ?? product.brand,
+      category: result.category ?? product.category,
+      attributes: mergedAttrs,
+    })
+    .eq("id", product.id);
+
+  // Reorder product_images so AI-selected best cover photo is sort_order = 0
+  if (result.bestImageIndex > 0 && result.bestImageIndex < imgList.length) {
+    const reordered = [...imgList];
+    const [best] = reordered.splice(result.bestImageIndex, 1);
+    reordered.unshift(best);
+    await Promise.all(
+      reordered.map((img, idx) =>
+        supabase
+          .from("product_images")
+          .update({ sort_order: idx })
+          .eq("id", img.id)
+      )
+    );
+  }
+
+  invalidateCatalogCache(product.slug);
+  revalidatePath(`/admin/products/${product.id}/edit`);
+  redirect(`/admin/products/${product.id}/edit?saved=1`);
+}
+
+export async function visionOptimizeExistingCatalogAction() {
+  const { supabase } = await requireAdmin();
+
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id, title, slug, description, brand, category, attributes, status")
+    .in("status", ["published", "draft"])
+    .order("created_at", { ascending: false })
+    .limit(25);
+
+  if (error || !products || products.length === 0) {
+    redirect("/admin/products?vision_done=1&renamed=0&covers=0&removed=0");
+  }
+
+  const productIds = products.map((p) => p.id);
+  const { data: allImages } = await supabase
+    .from("product_images")
+    .select("id, product_id, storage_bucket, storage_path, sort_order")
+    .in("product_id", productIds)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  const imagesByProduct = new Map<
+    string,
+    { id: string; storage_bucket: string; storage_path: string; sort_order: number }[]
+  >();
+  for (const img of allImages ?? []) {
+    const list = imagesByProduct.get(img.product_id) ?? [];
+    list.push(img);
+    imagesByProduct.set(img.product_id, list);
+  }
+
+  let renamedCount = 0;
+  let coversReordered = 0;
+  let removedCount = 0;
+
+  for (const product of products) {
+    const imgList = imagesByProduct.get(product.id) ?? [];
+    const imageUrls = imgList
+      .map((img) => resolveUpstreamImageUrl(img.storage_bucket, img.storage_path))
+      .filter((u): u is string => Boolean(u));
+
+    const result = await analyzeProductWithFreeVisionAi({
+      id: product.id,
+      rawTitle: product.title,
+      rawDescription: product.description ?? "",
+      imageUrls,
+      brand: product.brand,
+      category: product.category,
+    });
+
+    if (!result.isRealProduct) {
+      await supabase
+        .from("products")
+        .update({ status: "archived" })
+        .eq("id", product.id);
+      removedCount++;
+      continue;
+    }
+
+    const mergedAttrs = {
+      ...((product.attributes as Record<string, unknown> | null) ?? {}),
+      ...(result.attributes ?? {}),
+    };
+
+    await supabase
+      .from("products")
+      .update({
+        title: result.cleanTitle || product.title,
+        description: result.cleanDescription,
+        brand: result.brand ?? product.brand,
+        category: result.category ?? product.category,
+        attributes: mergedAttrs,
+      })
+      .eq("id", product.id);
+    renamedCount++;
+
+    if (result.bestImageIndex > 0 && result.bestImageIndex < imgList.length) {
+      const reordered = [...imgList];
+      const [best] = reordered.splice(result.bestImageIndex, 1);
+      reordered.unshift(best);
+      await Promise.all(
+        reordered.map((img, idx) =>
+          supabase
+            .from("product_images")
+            .update({ sort_order: idx })
+            .eq("id", img.id)
+        )
+      );
+      coversReordered++;
+    }
+  }
+
+  invalidateCatalogCache();
+  redirect(
+    `/admin/products?vision_done=1&renamed=${renamedCount}&covers=${coversReordered}&removed=${removedCount}`
   );
 }

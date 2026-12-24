@@ -182,6 +182,8 @@ def clean_single_product_with_free_ai(
         "Return ONLY valid JSON object: "
         '{"isRealProduct":true|false,"rejectionReason":string|null,"cleanTitle":"...","cleanDescription":string|null,"brand":string|null,"category":string|null,"attributes":{"color":string,"material":string,"fit":string,"season":string}}. '
         "Set isRealProduct=false if this is a supplier Discord server, WhatsApp/WeChat contact card, store notice, or non-product. "
+        "De-obfuscate censored brand names into real properly spelled English product names (e.g. 'Esse*ential short' -> 'Essential Shorts', 'N*ke' -> 'Nike', 'St*ssy' -> 'Stussy'). "
+        "Always infer brand and category (e.g. Shorts, Hoodies, Jackets, T-Shirts, Pants, Sneakers, Accessories). "
         "Remove ALL Weidian, Taobao, Tmall, 1688, Yupoo, Discord, WhatsApp, WeChat links and seller price codes (P180, ¥220). "
         f"INPUT: {json.dumps({'title': raw_title[:240], 'description': raw_description[:800]}, ensure_ascii=False)}"
     )

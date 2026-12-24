@@ -12,6 +12,7 @@ import {
   updateProduct,
   updateProductImageMetaAction,
   uploadProductImageAction,
+  visionOptimizeSingleProductAction,
 } from "../../actions";
 
 export default async function EditProductPage({
@@ -96,15 +97,27 @@ export default async function EditProductPage({
           </p>
         </div>
 
-        {product.status === "published" && (
-          <Link
-            href={`/products/${encodeURIComponent(product.slug)}`}
-            target="_blank"
-            className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-emerald-400 hover:bg-slate-900"
-          >
-            View Public Page ↗
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <form action={visionOptimizeSingleProductAction}>
+            <input type="hidden" name="product_id" value={product.id} />
+            <button
+              type="submit"
+              className="rounded-lg border border-sky-700 bg-sky-950/70 px-4 py-2 text-xs font-medium text-sky-300 hover:bg-sky-900/70"
+            >
+              AI Vision Optimize (Rename + Tag + Best Photo)
+            </button>
+          </form>
+
+          {product.status === "published" && (
+            <Link
+              href={`/products/${encodeURIComponent(product.slug)}`}
+              target="_blank"
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-emerald-400 hover:bg-slate-900"
+            >
+              View Public Page ↗
+            </Link>
+          )}
+        </div>
       </div>
 
       {(query.created || query.saved || query.image_added || query.image_deleted || query.offer_saved) && (

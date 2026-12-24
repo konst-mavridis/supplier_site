@@ -3,6 +3,7 @@ import { requireAdmin } from "../../utils/supabase/admin";
 import {
   cleanExistingCatalogWithAiAction,
   updateProductStatusQuick,
+  visionOptimizeExistingCatalogAction,
 } from "./actions";
 
 export default async function ProductsPage({
@@ -12,6 +13,9 @@ export default async function ProductsPage({
     created?: string;
     updated?: string;
     ai_cleaned?: string;
+    vision_done?: string;
+    renamed?: string;
+    covers?: string;
     removed?: string;
     provider?: string;
     status?: string;
@@ -54,6 +58,14 @@ export default async function ProductsPage({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          <form action={visionOptimizeExistingCatalogAction}>
+            <button
+              type="submit"
+              className="rounded-lg border border-sky-700 bg-sky-950/70 px-4 py-2.5 text-sm font-medium text-sky-300 hover:bg-sky-900/70"
+            >
+              AI Vision Optimize (Rename + Tag + Best Photo)
+            </button>
+          </form>
           <form action={cleanExistingCatalogWithAiAction}>
             <button
               type="submit"
@@ -97,6 +109,15 @@ export default async function ProductsPage({
       {params.created === "1" && (
         <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
           Product created successfully.
+        </p>
+      )}
+
+      {params.vision_done === "1" && (
+        <p className="rounded-lg border border-sky-800 bg-sky-950 p-4 text-sm text-sky-200">
+          AI Vision Optimization complete: renamed &amp; tagged{" "}
+          <strong>{params.renamed || "0"}</strong> product(s), reordered best
+          cover photo on <strong>{params.covers || "0"}</strong> product(s), and
+          archived <strong>{params.removed || "0"}</strong> non-product album(s).
         </p>
       )}
 
