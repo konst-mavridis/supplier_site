@@ -60,7 +60,7 @@ export default async function EditProductPage({
     supabase
       .from("supplier_products")
       .select(
-        "id, source_title, source_url, match_status, last_seen_at, suppliers(id, name, platform, status), supplier_offers(id, price, currency, availability, is_visible)"
+        "id, source_title, source_url, match_status, raw_data, last_seen_at, suppliers(id, name, platform, status), supplier_offers(id, price, currency, availability, is_visible)"
       )
       .eq("canonical_product_id", id)
       .order("updated_at", { ascending: false }),
@@ -416,6 +416,12 @@ export default async function EditProductPage({
             const offer = Array.isArray(sp.supplier_offers)
               ? sp.supplier_offers[0]
               : sp.supplier_offers;
+            const rawData = (sp.raw_data ?? {}) as {
+              purchase_links?: string[];
+            };
+            const purchaseLinks = Array.isArray(rawData.purchase_links)
+              ? rawData.purchase_links
+              : [];
 
             return (
               <div
@@ -441,10 +447,21 @@ export default async function EditProductPage({
                     href={sp.source_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-block text-xs text-emerald-400 hover:underline"
+                    className="inline-block text-xs text-slate-400 hover:text-emerald-400 hover:underline"
                   >
-                    {sp.source_url} ↗
+                    Album: {sp.source_url} ↗
                   </a>
+                  {purchaseLinks.map((pLink) => (
+                    <a
+                      key={pLink}
+                      href={pLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block truncate text-xs font-medium text-emerald-400 hover:underline"
+                    >
+                      Buy Link: {pLink} ↗
+                    </a>
+                  ))}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

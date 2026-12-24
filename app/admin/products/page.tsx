@@ -47,12 +47,20 @@ export default async function ProductsPage({
           </p>
         </div>
 
-        <Link
-          href="/admin/products/new"
-          className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-        >
-          + Add product
-        </Link>
+        <div className="flex flex-wrap gap-2.5">
+          <Link
+            href="/admin/import"
+            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Import JSON (R2)
+          </Link>
+          <Link
+            href="/admin/products/new"
+            className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            + Add product
+          </Link>
+        </div>
       </div>
 
       {/* Status Filter Tabs */}

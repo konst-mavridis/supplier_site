@@ -3,6 +3,11 @@
 import { createHash } from "node:crypto";
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
+import {
+  deleteFromCloudflareR2,
+  getR2Config,
+  uploadBytesToCloudflareR2,
+} from "@/app/lib/r2-storage";
 import type {
   ImageLicenseStatus,
   ProductStatus,
@@ -194,7 +199,7 @@ export async function uploadProductImageAction(formData: FormData) {
   }
 
   const contentHash = createHash("sha256").update(bytes).digest("hex");
-  const storagePath = `products/${productId}/${contentHash.slice(0, 28)}.${
+  const objectKey = `products/${productId}/${contentHash.slice(0, 28)}.${
     detected.ext
   }`;
   const altText = getField(formData, "alt_text").slice(0, 200) || null;
@@ -209,21 +214,38 @@ export async function uploadProductImageAction(formData: FormData) {
     ? licenseRaw
     : "approved";
 
-  const { error: uploadErr } = await supabase.storage
-    .from("product-images")
-    .upload(storagePath, bytes, {
-      contentType: detected.mime,
-      upsert: true,
-    });
+  let storageBucket = "product-images";
+  let storagePath = objectKey;
 
-  if (uploadErr) {
-    redirect(`/admin/products/${productId}/edit?error=storage_upload_failed`);
+  if (getR2Config()) {
+    try {
+      const r2Res = await uploadBytesToCloudflareR2({
+        objectKey,
+        bytes,
+        contentType: detected.mime,
+      });
+      storageBucket = r2Res.bucket;
+      storagePath = r2Res.publicUrl;
+    } catch {
+      redirect(`/admin/products/${productId}/edit?error=r2_upload_failed`);
+    }
+  } else {
+    const { error: uploadErr } = await supabase.storage
+      .from("product-images")
+      .upload(objectKey, bytes, {
+        contentType: detected.mime,
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      redirect(`/admin/products/${productId}/edit?error=storage_upload_failed`);
+    }
   }
 
   const { error: dbErr } = await supabase.from("product_images").upsert(
     {
       product_id: productId,
-      storage_bucket: "product-images",
+      storage_bucket: storageBucket,
       storage_path: storagePath,
       alt_text: altText,
       sort_order: sortOrder,
@@ -311,7 +333,11 @@ export async function deleteProductImageAction(formData: FormData) {
     .maybeSingle();
 
   if (img) {
-    await supabase.storage.from(img.storage_bucket).remove([img.storage_path]);
+    if (img.storage_bucket === "cloudflare-r2") {
+      await deleteFromCloudflareR2(img.storage_path);
+    } else {
+      await supabase.storage.from(img.storage_bucket).remove([img.storage_path]);
+    }
     await supabase.from("product_images").delete().eq("id", imageId);
   }
 

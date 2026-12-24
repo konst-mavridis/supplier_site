@@ -134,11 +134,14 @@ export async function cancelQueuedSyncAction(formData: FormData) {
     .from("sync_runs")
     .update({
       status: "cancelled",
+      worker_id: null,
+      locked_at: null,
+      heartbeat_at: null,
       finished_at: new Date().toISOString(),
       error_summary: "Cancelled manually by administrator",
     })
     .eq("id", runId)
-    .eq("status", "queued");
+    .in("status", ["queued", "running"]);
 
   revalidatePath("/admin");
   revalidatePath("/admin/syncs");

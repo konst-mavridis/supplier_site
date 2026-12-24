@@ -39,7 +39,7 @@ export default async function AdminRequestDetailPage({
   const { data: supplierSources } = await supabase
     .from("supplier_products")
     .select(
-      "id, source_title, source_url, match_status, suppliers(name, platform, status), supplier_offers(price, currency, availability)"
+      "id, source_title, source_url, match_status, raw_data, suppliers(name, platform, status), supplier_offers(price, currency, availability)"
     )
     .eq("canonical_product_id", requestRow.product_id);
 
@@ -140,10 +140,16 @@ export default async function AdminRequestDetailPage({
               const off = Array.isArray(sp.supplier_offers)
                 ? sp.supplier_offers[0]
                 : sp.supplier_offers;
+              const rawData = (sp.raw_data ?? {}) as {
+                purchase_links?: string[];
+              };
+              const purchaseLinks = Array.isArray(rawData.purchase_links)
+                ? rawData.purchase_links
+                : [];
               return (
                 <div
                   key={sp.id}
-                  className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
+                  className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
                 >
                   <p className="font-medium text-white">
                     {sup?.name} ({sup?.platform}) —{" "}
@@ -152,14 +158,35 @@ export default async function AdminRequestDetailPage({
                       : "No price"}{" "}
                     · {off?.availability ?? "unknown"}
                   </p>
-                  <a
-                    href={sp.source_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1 inline-block break-all text-emerald-400 hover:underline"
-                  >
-                    {sp.source_url} ↗
-                  </a>
+                  <div>
+                    <span className="text-slate-500">Album: </span>
+                    <a
+                      href={sp.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all text-slate-300 hover:text-emerald-400 hover:underline"
+                    >
+                      {sp.source_url} ↗
+                    </a>
+                  </div>
+                  {purchaseLinks.length > 0 && (
+                    <div className="space-y-1 border-t border-slate-800/80 pt-1.5">
+                      <p className="font-semibold text-emerald-400">
+                        Direct Purchase Links (Admin Only):
+                      </p>
+                      {purchaseLinks.map((pLink) => (
+                        <a
+                          key={pLink}
+                          href={pLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block break-all text-emerald-300 hover:underline"
+                        >
+                          {pLink} ↗
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

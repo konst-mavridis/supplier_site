@@ -12,6 +12,7 @@ import type {
   PublicOfferSummary,
   PublicProductImage,
 } from "./types";
+import { isForbiddenSupplierUrl } from "./json-import";
 import { escapePostgrestSearchTerm } from "./validation";
 
 function createPublicClient() {
@@ -27,6 +28,30 @@ function createPublicClient() {
 }
 
 export function buildPublicImageUrl(bucket: string, storagePath: string): string {
+  // Support Cloudflare R2 direct HTTPS URLs or relative R2 keys while strictly
+  // blocking any supplier/marketplace domain from ever leaking to public pages.
+  if (storagePath.startsWith("https://") || storagePath.startsWith("http://")) {
+    if (isForbiddenSupplierUrl(storagePath)) {
+      return "";
+    }
+    return storagePath;
+  }
+
+  if (bucket === "cloudflare-r2") {
+    const r2Base = (
+      process.env.R2_PUBLIC_BASE_URL ??
+      process.env.NEXT_PUBLIC_R2_PUBLIC_BASE_URL ??
+      ""
+    ).replace(/\/+$/, "");
+    if (!r2Base) return "";
+    const cleanKey = storagePath
+      .replace(/^\/+/, "")
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    return `${r2Base}/${cleanKey}`;
+  }
+
   const baseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
   const cleanPath = storagePath
     .split("/")
@@ -81,11 +106,16 @@ async function hydratePublicProducts(
 
   const imagesByProduct = new Map<string, PublicProductImage[]>();
   for (const img of (imagesRes.data as RawPublicImageRow[] | null) ?? []) {
+    const resolvedUrl = buildPublicImageUrl(
+      img.storage_bucket,
+      img.storage_path
+    );
+    if (!resolvedUrl) continue;
     const list = imagesByProduct.get(img.product_id) ?? [];
     list.push({
       id: img.id,
       productId: img.product_id,
-      url: buildPublicImageUrl(img.storage_bucket, img.storage_path),
+      url: resolvedUrl,
       altText: img.alt_text,
       sortOrder: img.sort_order,
     });

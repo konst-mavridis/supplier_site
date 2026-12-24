@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/suppliers", label: "Suppliers" },
   { href: "/admin/products", label: "Products" },
+  { href: "/admin/import", label: "JSON Import" },
   { href: "/admin/reviews", label: "Match Review" },
   { href: "/admin/syncs", label: "Sync Jobs" },
   { href: "/admin/requests", label: "Link Requests" },

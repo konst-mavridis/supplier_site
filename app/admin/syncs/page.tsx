@@ -257,7 +257,7 @@ export default async function SyncRunsPage({
                         </form>
                       )}
 
-                      {run.status === "queued" && (
+                      {(run.status === "queued" || run.status === "running") && (
                         <form action={cancelQueuedSyncAction}>
                           <input type="hidden" name="run_id" value={run.id} />
                           <button

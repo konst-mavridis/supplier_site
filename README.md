@@ -95,26 +95,36 @@ npm test
   - `NEXT_PUBLIC_SITE_URL` (`https://your-domain.com`)
   - `DISCORD_WEBHOOK_URL` *(server-only)*
   - `REQUEST_RATE_LIMIT_SALT` *(random 32+ char secret, server-only)*
-  - `WORKER_SITE_URL` (`https://worker-alpha-three.vercel.app`)
-  - `WORKER_TRIGGER_SECRET` *(shared 32+ char secret matching the worker Vercel project)*
+  - `WORKER_SITE_URL` (`https://supplierhub-python-worker.onrender.com`)
+  - `WORKER_TRIGGER_SECRET` *(shared 32+ char secret matching the Render Python worker)*
 
-### 3A. Separate Vercel Serverless Worker Deployment (`https://worker-alpha-three.vercel.app`)
-- In Vercel Project Settings for the worker deployment:
-  - Set **Root Directory** to `worker`.
-  - Add Environment Variables:
-    - `SUPABASE_URL`
-    - `SUPABASE_SERVICE_ROLE_KEY` (`sb_secret_...`)
-    - `WORKER_ID` (`vercel-worker`)
-    - `WORKER_TRIGGER_SECRET` *(same 32+ char secret set on the Next.js site)*
-    - `CRON_SECRET` *(same 32+ char secret, used automatically by Vercel Cron)*
-    - `SERVERLESS_TIME_BUDGET_MS` (`44000` for Hobby 60s limit; up to `240000` on Vercel Pro)
-    - `DISCORD_WEBHOOK_URL` *(optional)*
-- How it works on Vercel:
-  - `GET /` serves the safe readiness check (`worker/api/index.ts`).
-  - `POST /api/tick` (`worker/api/tick.ts`, `maxDuration: 60`) authenticates `Authorization: Bearer <WORKER_TRIGGER_SECRET>`, recovers stale jobs, claims a queued job atomically, imports unseen items incrementally within the 44s serverless budget (persisting each item immediately so work is never lost), and automatically chains continuation batches for large catalogs (75+ albums).
-  - Clicking **Start Manual Sync**, **Sync Now**, **Retry**, or **Wake Remote Worker** in `/admin/syncs` automatically triggers `https://worker-alpha-three.vercel.app/api/tick` in the background via Next.js 16 `after()`, backed by the daily Vercel Cron in `worker/vercel.json`.
+### 3A. Deploy the Production Python + Cloudflare R2 Worker to Render (`render.yaml`)
 
-### 3B. Optional Long-Running Container / VPS Worker Hosting (Docker / Railway / Fly.io)
+The repository includes a complete, production-ready Python worker in `python_worker/` (`curl_cffi` + `BeautifulSoup` + `Pillow` 1000px WebP + `boto3` Cloudflare R2 + Supabase RPC queue consumer + `$PORT` health/trigger HTTP server) and a root `render.yaml` Blueprint.
+
+#### Option 1 — One-Click Render Blueprint Import (Recommended)
+1. Push the repository to GitHub.
+2. In **Render Dashboard**, click **New + → Blueprint** and select this repository (`render.yaml` is detected automatically).
+3. Fill in the prompted secret environment variables in Render:
+   - `SUPABASE_URL`: `https://<project-ref>.supabase.co`
+   - `SUPABASE_SERVICE_ROLE_KEY`: `sb_secret_...` *(never `sb_publishable_`)*
+   - `WORKER_TRIGGER_SECRET`: `<your-shared-32-char-secret>`
+   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL` *(or leave empty to fall back automatically to Supabase Storage)*
+   - `DISCORD_WEBHOOK_URL` *(optional)*
+4. Once Render deploys `supplierhub-python-worker`, copy its URL (`https://supplierhub-python-worker.onrender.com`) into your Next.js site's `WORKER_SITE_URL` environment variable along with the same `WORKER_TRIGGER_SECRET`.
+
+#### Option 2 — Manual Render Docker Web Service Setup
+- **Runtime:** `Docker`
+- **Root Directory:** `python_worker`
+- **Dockerfile Path:** `Dockerfile`
+- **Health Check Path:** `/health`
+- Add the variables from `python_worker/.env.example`.
+
+#### How Customer Confidentiality Works End-to-End
+- **Public Catalog (`/`, `/products`, `/products/[slug]`):** Customers see only sanitized titles, sanitized descriptions (zero URLs, zero `Yupoo`/`Weidian`/`Taobao`/`1688`/seller names, zero `P180` tags), formatted `CNY` prices, and anonymized Cloudflare R2 WebP images (`products/<product_uuid>/<sha256>_0.webp`).
+- **Admin Console (`/admin/import`, `/admin/requests/[id]`, `/admin/products/[id]/edit`):** Original Yupoo album URLs and direct Weidian/Taobao/Tmall/1688 purchase links remain strictly protected behind admin-only RLS for instant request fulfillment. You can also upload `yupoo_products_r2.json` manually anytime at `/admin/import`.
+
+### 3B. Alternative Node/TypeScript Worker (`worker/`)
 - Build and run `worker/Dockerfile` (runs as non-root `worker` user) with root directory set to `worker/`.
 - Configure `worker/.env` variables in your host's secret manager (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY=sb_secret_...`, unique `WORKER_ID` per replica, `DISCORD_WEBHOOK_URL`, and optional threshold overrides).
 - Ensure your process supervisor sends `SIGTERM` on deploy/restart and allows at least `SHUTDOWN_GRACE_MS` (default 20s) before `SIGKILL` so active imports finish or release cleanly.

@@ -1,0 +1,42 @@
+# Render Blueprint Specification (https://render.com/docs/blueprint-spec)
+# Import directly in Render Dashboard -> New + -> Blueprint
+
+services:
+  - type: web
+    name: supplierhub-python-worker
+    runtime: docker
+    dockerfilePath: ./python_worker/Dockerfile
+    dockerContext: ./python_worker
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: WORKER_ID
+        value: render-py-worker-01
+      - key: WORKER_TRIGGER_SECRET
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET_NAME
+        value: yupoo-images
+      - key: R2_PUBLIC_BASE_URL
+        sync: false
+      - key: IMPORTED_PRODUCT_STATUS
+        value: published
+      - key: DELAY_SECONDS
+        value: "1.5"
+      - key: CONVERT_TO_WEBP
+        value: "true"
+      - key: WEBP_MAX_WIDTH
+        value: "1000"
+      - key: WEBP_QUALITY
+        value: "82"
+      - key: DISCORD_WEBHOOK_URL
+        sync: false

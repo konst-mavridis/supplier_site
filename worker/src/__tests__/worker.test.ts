@@ -11,6 +11,10 @@ import {
   YupooAdapter,
   buildCanonicalYupooAlbumUrl,
 } from "../adapters/yupoo";
+import {
+  constantTimeBearerCheck,
+  routeWorkerHttpRequest,
+} from "../http-handler";
 import { deduplicateBatch } from "../pipeline/deduplicate";
 import { matchAgainstCanonicalCatalog } from "../pipeline/match";
 import { normalizeExtractedProduct } from "../pipeline/normalize";
@@ -496,5 +500,57 @@ describe("Adapters, Compliance, Matching Engine & Image Validation", () => {
     );
     assert.equal(path.startsWith("products/550e8400-e29b-41d4-a716-446655440000/"), true);
     assert.equal(path.includes("yupoo"), false);
+  });
+
+  it("handles HTTP healthchecks and enforces Bearer auth on /api/tick", async () => {
+    assert.equal(
+      constantTimeBearerCheck("Bearer super-secret-token-12345", [
+        "super-secret-token-12345",
+      ]),
+      true
+    );
+    assert.equal(
+      constantTimeBearerCheck("Bearer wrong-token", [
+        "super-secret-token-12345",
+      ]),
+      false
+    );
+
+    const makeMockRes = () => {
+      let statusCode = 200;
+      let body = "";
+      const headers: Record<string, string> = {};
+      return {
+        get statusCode() {
+          return statusCode;
+        },
+        set statusCode(code: number) {
+          statusCode = code;
+        },
+        setHeader(k: string, v: string) {
+          headers[k] = v;
+        },
+        end(chunk?: string) {
+          body = chunk ?? "";
+        },
+        readJson: () => JSON.parse(body),
+      };
+    };
+
+    const healthRes = makeMockRes();
+    await routeWorkerHttpRequest(
+      { url: "/", method: "GET", headers: {} } as never,
+      healthRes as never
+    );
+    assert.equal(healthRes.statusCode, 200);
+    assert.equal(healthRes.readJson().ok, true);
+
+    process.env.WORKER_TRIGGER_SECRET = "unit-test-secret-0123456789";
+    const unauthRes = makeMockRes();
+    await routeWorkerHttpRequest(
+      { url: "/api/tick", method: "POST", headers: {} } as never,
+      unauthRes as never
+    );
+    assert.equal(unauthRes.statusCode, 401);
   });
 });

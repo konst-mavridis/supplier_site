@@ -5,6 +5,10 @@ import {
   formatPriceRange,
 } from "../app/lib/format.ts";
 import {
+  isForbiddenSupplierUrl,
+  normalizeAndSanitizeYupooJsonItem,
+} from "../app/lib/json-import.ts";
+import {
   detectImageMimeFromMagicBytes,
   escapePostgrestSearchTerm,
   hashClientIdentifier,
@@ -171,5 +175,61 @@ describe("Security & Validation Helpers", () => {
     assert.equal(formatPriceRange(180, 180, "USD"), "$180");
     assert.equal(formatPriceRange(null, null, "CNY"), "Price upon inquiry");
     assert.equal(formatAvailabilityLabel("available").label, "In Stock");
+  });
+
+  it("scrubs Yupoo, Weidian, Taobao, seller names, and raw supplier image URLs during JSON import", () => {
+    assert.equal(
+      isForbiddenSupplierUrl("https://photo.yupoo.com/firerep/abc/big.jpg"),
+      true
+    );
+    assert.equal(
+      isForbiddenSupplierUrl(
+        "https://pub-1234abcd.r2.dev/products/245110598/0.webp"
+      ),
+      false
+    );
+
+    const parsed = normalizeAndSanitizeYupooJsonItem(
+      {
+        title: "【P220】Firerep Heavyweight Washed Hoodie Yupoo Exclusive",
+        album_url: "https://firerep.x.yupoo.com/albums/245110598?uid=1",
+        price_cny: null,
+        raw_links: ["https://weidian.com/item.html?itemID=7299112233"],
+        description:
+          "W2C: https://weidian.com/item.html?itemID=7299112233\nTaobao link: https://item.taobao.com/item.htm?id=9988\n480gsm organic cotton\nSizes: S, M, L, XL",
+        cover_image: "https://pub-1234abcd.r2.dev/products/245110598/0.webp",
+        images: [
+          "https://pub-1234abcd.r2.dev/products/245110598/0.webp",
+          "https://pub-1234abcd.r2.dev/products/245110598/1.webp",
+          "https://photo.yupoo.com/firerep/leaked/big.jpg",
+        ],
+      },
+      0,
+      ["Firerep", "fire-0001"]
+    );
+
+    assert.equal("error" in parsed, false);
+    if (!("error" in parsed)) {
+      // Price extracted from 【P220】
+      assert.equal(parsed.priceCny, 220);
+
+      // Public title & description contain ZERO supplier/Yupoo/Weidian/Taobao/URL traces
+      assert.equal(/firerep|yupoo|weidian|taobao|p220|http/i.test(parsed.publicTitle), false);
+      assert.equal(parsed.publicTitle, "Heavyweight Washed Hoodie Exclusive");
+
+      assert.ok(parsed.publicDescription);
+      assert.equal(
+        /firerep|yupoo|weidian|taobao|w2c|http/i.test(parsed.publicDescription!),
+        false
+      );
+      assert.equal(parsed.publicDescription!.includes("480gsm organic cotton"), true);
+
+      // Admin-only confidential purchase links preserved
+      assert.equal(parsed.confidentialPurchaseLinks.length, 2);
+
+      // R2 images allowed, raw Yupoo image blocked
+      assert.equal(parsed.safePublicImageUrls.length, 2);
+      assert.equal(parsed.blockedSupplierImageCount, 1);
+    }
   });
 });
