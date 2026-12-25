@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "../../utils/supabase/admin";
 import {
+  autoCategorizeAllProductsAction,
   cleanExistingCatalogWithAiAction,
   updateProductStatusQuick,
   visionOptimizeExistingCatalogAction,
@@ -14,6 +15,8 @@ export default async function ProductsPage({
     updated?: string;
     ai_cleaned?: string;
     vision_done?: string;
+    categorized?: string;
+    categories?: string;
     renamed?: string;
     covers?: string;
     removed?: string;
@@ -58,6 +61,14 @@ export default async function ProductsPage({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          <form action={autoCategorizeAllProductsAction}>
+            <button
+              type="submit"
+              className="rounded-lg border border-violet-700 bg-violet-950/70 px-4 py-2.5 text-sm font-medium text-violet-300 hover:bg-violet-900/70"
+            >
+              Auto-Categorize All
+            </button>
+          </form>
           <form action={visionOptimizeExistingCatalogAction}>
             <button
               type="submit"
@@ -112,6 +123,14 @@ export default async function ProductsPage({
         </p>
       )}
 
+      {params.categorized === "1" && (
+        <p className="rounded-lg border border-violet-800 bg-violet-950 p-4 text-sm text-violet-200">
+          Auto-Categorization complete: organized{" "}
+          <strong>{params.updated || "0"}</strong> product(s) across{" "}
+          <strong>{params.categories || "0"}</strong> clean categories.
+        </p>
+      )}
+
       {params.vision_done === "1" && (
         <p className="rounded-lg border border-sky-800 bg-sky-950 p-4 text-sm text-sky-200">
           AI Vision Optimization complete: renamed &amp; tagged{" "}
@@ -130,7 +149,7 @@ export default async function ProductsPage({
         </p>
       )}
 
-      {params.updated === "1" && !params.ai_cleaned && (
+      {params.updated === "1" && !params.ai_cleaned && !params.categorized && (
         <p className="rounded-lg border border-emerald-800 bg-emerald-950 p-4 text-sm text-emerald-300">
           Product status updated.
         </p>

@@ -5,6 +5,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   analyzeProductWithFreeVisionAi,
+  categorizeProductsWithFreeAi,
   cleanProductsWithFreeAi,
   getConfiguredAiProvider,
   type AiCleanCandidate,
@@ -796,5 +797,43 @@ export async function visionOptimizeExistingCatalogAction() {
   invalidateCatalogCache();
   redirect(
     `/admin/products?vision_done=1&renamed=${renamedCount}&covers=${coversReordered}&removed=${removedCount}`
+  );
+}
+
+export async function autoCategorizeAllProductsAction() {
+  const { supabase } = await requireAdmin();
+
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id, title, description, category")
+    .in("status", ["published", "draft"])
+    .order("created_at", { ascending: false })
+    .limit(1000);
+
+  if (error || !products || products.length === 0) {
+    redirect("/admin/products?categorized=1&updated=0&categories=0");
+  }
+
+  const assigned = await categorizeProductsWithFreeAi(products);
+  const distinctCategories = new Set<string>();
+  let updatedCount = 0;
+
+  for (const product of products) {
+    const nextCategory = assigned.get(product.id);
+    if (!nextCategory) continue;
+    distinctCategories.add(nextCategory);
+
+    if (nextCategory !== product.category) {
+      await supabase
+        .from("products")
+        .update({ category: nextCategory })
+        .eq("id", product.id);
+      updatedCount++;
+    }
+  }
+
+  invalidateCatalogCache();
+  redirect(
+    `/admin/products?categorized=1&updated=${updatedCount}&categories=${distinctCategories.size}`
   );
 }

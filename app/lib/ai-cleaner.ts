@@ -428,6 +428,175 @@ export async function analyzeProductWithFreeVisionAi(
   };
 }
 
+export const STANDARD_CATEGORIES = [
+  "Hoodies",
+  "T-Shirts",
+  "Jackets",
+  "Shorts",
+  "Pants",
+  "Sneakers",
+  "Sweaters & Knitwear",
+  "Tracksuits",
+  "Shirts & Polos",
+  "Bags",
+  "Headwear",
+  "Accessories",
+] as const;
+
+const CATEGORY_RULES: Array<{ category: (typeof STANDARD_CATEGORIES)[number]; regex: RegExp }> = [
+  { category: "Tracksuits", regex: /\b(?:tracksuit|track\s*set|sweatsuit|jogger\s*set|full\s*set)\b/i },
+  { category: "Hoodies", regex: /\b(?:hoodie|zip[\s-]?up|zip\s*hoodie|pullover|sweatshirt|crewneck)\b/i },
+  { category: "Jackets", regex: /\b(?:jacket|coat|parka|puffer|down|windbreaker|bomber|trench|vest|gilet|fleece|anorak|blazer|overshirt|shell)\b/i },
+  { category: "Shorts", regex: /\b(?:shorts?|swim\s*trunk|bermuda|mesh\s*short)\b/i },
+  { category: "Pants", regex: /\b(?:pants?|jeans?|denim|trousers?|joggers?|sweatpants?|cargo|chinos?|leggings?|track\s*pant)\b/i },
+  { category: "Sneakers", regex: /\b(?:sneakers?|shoes?|boots?|loafers?|slides?|sandals?|slippers?|runners?|dunk|jordan|air\s*force|yeezy|trainer)\b/i },
+  { category: "Sweaters & Knitwear", regex: /\b(?:sweater|knit|knitwear|cardigan|jumper|turtleneck|cashmere|wool\s*top)\b/i },
+  { category: "Shirts & Polos", regex: /\b(?:polo|button[\s-]?up|flannel|oxford|dress\s*shirt|long[\s-]?sleeve\s*shirt|jersey)\b/i },
+  { category: "T-Shirts", regex: /\b(?:t[\s-]?shirt|tee|tank\s*top|singlet|long[\s-]?sleeve\s*tee|top)\b/i },
+  { category: "Bags", regex: /\b(?:bag|backpack|tote|crossbody|duffle|duffel|messenger|pouch|wallet|cardholder|clutch|satchel)\b/i },
+  { category: "Headwear", regex: /\b(?:cap|hat|beanie|bucket\s*hat|balaclava|trucker|fitted|snapback)\b/i },
+  { category: "Accessories", regex: /\b(?:belt|scarf|gloves?|socks?|sunglasses|glasses|eyewear|watch|bracelet|necklace|ring|chain|keychain|earring|jewelry)\b/i },
+];
+
+export function inferCategoryByRules(
+  title: string,
+  description: string = ""
+): string | null {
+  const titleText = (title || "").trim();
+  for (const rule of CATEGORY_RULES) {
+    if (rule.regex.test(titleText)) return rule.category;
+  }
+  const descText = (description || "").trim();
+  if (descText) {
+    for (const rule of CATEGORY_RULES) {
+      if (rule.regex.test(descText)) return rule.category;
+    }
+  }
+  return null;
+}
+
+/**
+ * Classifies all products into clean standardized categories using fast deterministic
+ * rules first, then free Gemini/Groq AI in batches of 30 for any remaining items.
+ */
+export async function categorizeProductsWithFreeAi(
+  items: { id: string; title: string; description: string | null }[]
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const unresolved: { id: string; title: string; description: string }[] = [];
+
+  for (const item of items) {
+    const inferred = inferCategoryByRules(item.title, item.description ?? "");
+    if (inferred) {
+      result.set(item.id, inferred);
+    } else {
+      unresolved.push({
+        id: item.id,
+        title: item.title.slice(0, 200),
+        description: (item.description ?? "").slice(0, 300),
+      });
+    }
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  const allowedList = STANDARD_CATEGORIES.join(", ");
+
+  const BATCH_SIZE = 30;
+  for (let i = 0; i < unresolved.length; i += BATCH_SIZE) {
+    const chunk = unresolved.slice(i, i + BATCH_SIZE);
+    const prompt = [
+      `Assign each product to EXACTLY ONE category from this list: [${allowedList}].`,
+      'Return ONLY a JSON array: [{"id":"...","category":"..."}]',
+      `INPUT: ${JSON.stringify(chunk)}`,
+    ].join("\n");
+
+    let aiPairs: { id?: string; category?: string }[] | null = null;
+
+    if (geminiKey) {
+      try {
+        const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            model
+          )}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.0,
+                responseMimeType: "application/json",
+              },
+            }),
+            signal: AbortSignal.timeout(20_000),
+          }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            candidates?: { content?: { parts?: { text?: string }[] } }[];
+          };
+          const txt = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (txt) {
+            const parsed = JSON.parse(txt);
+            if (Array.isArray(parsed)) aiPairs = parsed;
+          }
+        }
+      } catch {
+        aiPairs = null;
+      }
+    }
+
+    if (!aiPairs && groqKey) {
+      try {
+        const model = process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile";
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${groqKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.0,
+            messages: [{ role: "user", content: prompt }],
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            choices?: { message?: { content?: string } }[];
+          };
+          const txt = json.choices?.[0]?.message?.content
+            ?.trim()
+            .replace(/^```(?:json)?\s*/i, "")
+            .replace(/\s*```$/i, "")
+            .trim();
+          if (txt) {
+            const parsed = JSON.parse(txt);
+            if (Array.isArray(parsed)) aiPairs = parsed;
+          }
+        }
+      } catch {
+        aiPairs = null;
+      }
+    }
+
+    for (const pair of aiPairs ?? []) {
+      if (
+        typeof pair?.id === "string" &&
+        typeof pair?.category === "string" &&
+        pair.category.trim()
+      ) {
+        result.set(pair.id, pair.category.trim().slice(0, 100));
+      }
+    }
+  }
+
+  return result;
+}
+
 export function getConfiguredAiProvider(): "gemini" | "groq" | "rules-only" {
   if (process.env.GEMINI_API_KEY?.trim()) return "gemini";
   if (process.env.GROQ_API_KEY?.trim()) return "groq";
