@@ -803,37 +803,44 @@ export async function visionOptimizeExistingCatalogAction() {
 export async function autoCategorizeAllProductsAction() {
   const { supabase } = await requireAdmin();
 
-  const { data: products, error } = await supabase
-    .from("products")
-    .select("id, title, description, category")
-    .in("status", ["published", "draft"])
-    .order("created_at", { ascending: false })
-    .limit(1000);
+  // 1. Instant SQL categorization across ALL products (no 1,000-row limit, English + Chinese keywords)
+  const { data: sqlResult } = await supabase.rpc("bulk_auto_categorize_products");
+  const sqlStats = (sqlResult ?? {}) as { updated?: number; categories?: number };
+  let updatedCount = Number(sqlStats.updated ?? 0);
 
-  if (error || !products || products.length === 0) {
-    redirect("/admin/products?categorized=1&updated=0&categories=0");
-  }
+  // 2. Optional AI pass on up to 90 remaining uncategorized products (if GEMINI_API_KEY / GROQ_API_KEY set)
+  if (getConfiguredAiProvider() !== "rules-only") {
+    const { data: remaining } = await supabase
+      .from("products")
+      .select("id, title, description")
+      .in("status", ["published", "draft"])
+      .is("category", null)
+      .order("created_at", { ascending: false })
+      .limit(90);
 
-  const assigned = await categorizeProductsWithFreeAi(products);
-  const distinctCategories = new Set<string>();
-  let updatedCount = 0;
-
-  for (const product of products) {
-    const nextCategory = assigned.get(product.id);
-    if (!nextCategory) continue;
-    distinctCategories.add(nextCategory);
-
-    if (nextCategory !== product.category) {
-      await supabase
-        .from("products")
-        .update({ category: nextCategory })
-        .eq("id", product.id);
-      updatedCount++;
+    if (remaining && remaining.length > 0) {
+      const assigned = await categorizeProductsWithFreeAi(remaining);
+      for (const product of remaining) {
+        const nextCategory = assigned.get(product.id);
+        if (!nextCategory) continue;
+        await supabase
+          .from("products")
+          .update({ category: nextCategory })
+          .eq("id", product.id);
+        updatedCount++;
+      }
     }
   }
 
+  const { data: facets } = await supabase.rpc("get_public_catalog_facets");
+  const totalCategories = Array.isArray(
+    (facets as { categories?: unknown[] } | null)?.categories
+  )
+    ? ((facets as { categories: unknown[] }).categories).length
+    : Number(sqlStats.categories ?? 0);
+
   invalidateCatalogCache();
   redirect(
-    `/admin/products?categorized=1&updated=${updatedCount}&categories=${distinctCategories.size}`
+    `/admin/products?categorized=1&updated=${updatedCount}&categories=${totalCategories}`
   );
 }

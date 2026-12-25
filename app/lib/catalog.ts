@@ -172,54 +172,24 @@ export async function getPublicCatalogFacets(): Promise<{
   cacheTag("public-catalog");
 
   const supabase = createPublicClient();
-  const { data, count } = await supabase
-    .from("products")
-    .select("category, brand, attributes", { count: "exact" })
-    .eq("status", "published")
-    .limit(1000);
+  const { data } = await supabase.rpc("get_public_catalog_facets");
 
-  const categoryCounts = new Map<string, number>();
-  const brandCounts = new Map<string, number>();
-  const colorCounts = new Map<string, number>();
-  const fitCounts = new Map<string, number>();
-  const materialCounts = new Map<string, number>();
-
-  for (const row of data ?? []) {
-    if (row.category) {
-      categoryCounts.set(row.category, (categoryCounts.get(row.category) ?? 0) + 1);
-    }
-    if (row.brand) {
-      brandCounts.set(row.brand, (brandCounts.get(row.brand) ?? 0) + 1);
-    }
-    const attrs = row.attributes as Record<string, unknown> | null;
-    if (attrs && typeof attrs === "object") {
-      if (typeof attrs.color === "string" && attrs.color.trim()) {
-        const v = attrs.color.trim();
-        colorCounts.set(v, (colorCounts.get(v) ?? 0) + 1);
-      }
-      if (typeof attrs.fit === "string" && attrs.fit.trim()) {
-        const v = attrs.fit.trim();
-        fitCounts.set(v, (fitCounts.get(v) ?? 0) + 1);
-      }
-      if (typeof attrs.material === "string" && attrs.material.trim()) {
-        const v = attrs.material.trim();
-        materialCounts.set(v, (materialCounts.get(v) ?? 0) + 1);
-      }
-    }
-  }
-
-  const sortFacets = (m: Map<string, number>) =>
-    Array.from(m.entries())
-      .map(([name, c]) => ({ name, count: c }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const payload = (data ?? {}) as {
+    totalPublished?: number;
+    categories?: { name: string; count: number }[];
+    brands?: { name: string; count: number }[];
+    colors?: { name: string; count: number }[];
+    fits?: { name: string; count: number }[];
+    materials?: { name: string; count: number }[];
+  };
 
   return {
-    categories: sortFacets(categoryCounts),
-    brands: sortFacets(brandCounts),
-    colors: sortFacets(colorCounts),
-    fits: sortFacets(fitCounts),
-    materials: sortFacets(materialCounts),
-    totalPublished: count ?? 0,
+    categories: Array.isArray(payload.categories) ? payload.categories : [],
+    brands: Array.isArray(payload.brands) ? payload.brands : [],
+    colors: Array.isArray(payload.colors) ? payload.colors : [],
+    fits: Array.isArray(payload.fits) ? payload.fits : [],
+    materials: Array.isArray(payload.materials) ? payload.materials : [],
+    totalPublished: Number(payload.totalPublished ?? 0),
   };
 }
 
